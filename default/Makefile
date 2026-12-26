@@ -69,7 +69,7 @@ SANDVICH_SUBTITLES   ?= ../data/badsand.srt
 MECHANISMS_SUBTITLES ?= ../data/mechanisms.srt
 MONARCH_SUBTITLES    ?= ../data/monarch.srt
 BADAPPLE_ARGS   = --duration $(BADAPPLE_TRIM_SECONDS) --audio-volume $(BADAPPLE_AUDIO_VOLUME) --subtitles "$(BADAPPLE_SUBTITLES)" --subtitle-style outline --subtitle-size 26 --subtitle-stroke 4 --deadband 0 --transport-floor 400 --sd-token-wait 64
-ENGLISH_ARGS    = --deadband 0 --transport-floor 464 --sd-token-wait 64
+ENGLISH_ARGS    = --crop 1440:1080:240:0 --deadband 0 --transport-floor 464 --sd-token-wait 64
 SANDVICH_ARGS   = --subtitles "$(SANDVICH_SUBTITLES)" --subtitle-style outline --subtitle-size 26 --subtitle-stroke 4 --deadband 0 --transport-floor 400 --sd-token-wait 64
 MECHANISMS_ARGS = --prefilter "gblur=sigma=6.25:sigmaV=2.5" --subtitles "$(MECHANISMS_SUBTITLES)" --deadband 8 --sd-token-wait 64
 MONARCH_ARGS    = --prefilter "gblur=sigma=6.25:sigmaV=2.5" --subtitles "$(MONARCH_SUBTITLES)" --deadband 8 --sd-token-wait 64

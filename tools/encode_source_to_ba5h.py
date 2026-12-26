@@ -322,6 +322,8 @@ def main() -> int:
     ap.add_argument('--audio-volume', type=float, default=1.0)
     ap.add_argument('--audio-peak-normalize', action='store_true')
     ap.add_argument('--pcm-raw', action='store_true')
+    ap.add_argument('--crop', default='',
+                    help='optional ffmpeg crop W:H:X:Y applied BEFORE scaling to 1440x448')
     ap.add_argument('--prefilter', default='',
                     help='extra ffmpeg video filters after 1440x448 scale')
     ap.add_argument('--subtitles', type=Path,
@@ -364,7 +366,10 @@ def main() -> int:
     audio = extract_audio(args.source, args.duration, args.audio_volume, args.audio_peak_normalize)
 
     # Scale to 1440x448 for exact 2/3 AVR clock-position area sampling!
-    chain = ['fps=30', f'scale={CLK_W}:{FULL_H}:flags=area']
+    chain = ['fps=30']
+    if args.crop:
+        chain.append(f'crop={args.crop}')
+    chain.append(f'scale={CLK_W}:{FULL_H}:flags=area')
     if args.prefilter:
         chain.append(args.prefilter)
     chain.append('format=gray')
