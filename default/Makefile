@@ -45,6 +45,8 @@ DISKIO_STREAM = build/diskio_stream.c
 # BA3K data/*.RLE and BA4G data/*.BA4 caches remain untouched.
 BADAPPLE_DATA   = ../data/BADAPPLE.BA5
 ENGLISH_DATA    = ../data/BADENG.BA5
+BADAPP4C_DATA   = ../data/BADAPP4C.BA5
+BADENG4C_DATA   = ../data/BADENG4C.BA5
 SANDVICH_DATA   = ../data/BADSAND.BA5
 MECHANISMS_DATA = ../data/MECHANIS.BA5
 MONARCH_DATA    = ../data/MONARCH.BA5
@@ -70,6 +72,8 @@ MECHANISMS_SUBTITLES ?= ../data/mechanisms.srt
 MONARCH_SUBTITLES    ?= ../data/monarch.srt
 BADAPPLE_ARGS   = --duration $(BADAPPLE_TRIM_SECONDS) --audio-volume $(BADAPPLE_AUDIO_VOLUME) --subtitles "$(BADAPPLE_SUBTITLES)" --subtitle-style outline --subtitle-size 26 --subtitle-stroke 4 --deadband 0 --transport-floor 400 --sd-token-wait 64
 ENGLISH_ARGS    = --crop 1440:1080:240:0 --deadband 0 --transport-floor 464 --sd-token-wait 64
+BADAPP4C_ARGS   = --bpp 2 --palette 00,52,AD,FF --dither none --duration $(BADAPPLE_TRIM_SECONDS) --audio-volume $(BADAPPLE_AUDIO_VOLUME) --subtitles "$(BADAPPLE_SUBTITLES)" --subtitle-style outline --subtitle-size 26 --subtitle-stroke 4 --deadband 0 --transport-floor 480 --sd-token-wait 64
+BADENG4C_ARGS   = --bpp 2 --palette 00,52,AD,FF --dither none --crop 1440:1080:240:0 --deadband 0 --transport-floor 464 --sd-token-wait 64
 SANDVICH_ARGS   = --subtitles "$(SANDVICH_SUBTITLES)" --subtitle-style outline --subtitle-size 26 --subtitle-stroke 4 --deadband 0 --transport-floor 400 --sd-token-wait 64
 MECHANISMS_ARGS = --prefilter "gblur=sigma=6.25:sigmaV=2.5" --subtitles "$(MECHANISMS_SUBTITLES)" --deadband 8 --sd-token-wait 64
 MONARCH_ARGS    = --prefilter "gblur=sigma=6.25:sigmaV=2.5" --subtitles "$(MONARCH_SUBTITLES)" --deadband 8 --sd-token-wait 64
@@ -125,6 +129,7 @@ check-host-tools: $(NATIVE_ENCODER)
 
 player: $(TARGET) $(GAME).hex $(GAME).eep $(GAME).lss size sram-check
 badapple: BADAPPLE.uze
+badapple4c: BADAPP4C.uze
 english: BADENG.uze
 sandvich: BADSAND.uze
 mechanisms: MECHANIS.uze
@@ -177,10 +182,25 @@ $(GHOSTRIDER_DATA):
 	$(ENCODE) $(GHOSTRIDER_SOURCE) $@ $(GHOSTRIDER_ARGS)
 endif
 
+ifneq ($(wildcard $(BADAPPLE_SOURCE)),)
+$(BADAPP4C_DATA):
+	@$(MAKE) --no-print-directory check-host-tools
+	$(ENCODE) $(BADAPPLE_SOURCE) $@ $(BADAPP4C_ARGS)
+endif
+ifneq ($(wildcard $(ENGLISH_SOURCE)),)
+$(BADENG4C_DATA):
+	@$(MAKE) --no-print-directory check-host-tools
+	$(ENCODE) $(ENGLISH_SOURCE) $@ $(BADENG4C_ARGS)
+endif
+
 reencode-badapple: check-host-tools
 	$(ENCODE) $(BADAPPLE_SOURCE) $(BADAPPLE_DATA) $(BADAPPLE_ARGS)
+reencode-badapple4c: check-host-tools
+	$(ENCODE) $(BADAPPLE_SOURCE) $(BADAPP4C_DATA) $(BADAPP4C_ARGS)
 reencode-english: check-host-tools
 	$(ENCODE) $(ENGLISH_SOURCE) $(ENGLISH_DATA) $(ENGLISH_ARGS)
+reencode-english4c: check-host-tools
+	$(ENCODE) $(ENGLISH_SOURCE) $(BADENG4C_DATA) $(BADENG4C_ARGS)
 reencode-sandvich: check-host-tools
 	$(ENCODE) $(SANDVICH_SOURCE) $(SANDVICH_DATA) $(SANDVICH_ARGS)
 reencode-mechanisms: check-host-tools
@@ -233,8 +253,17 @@ $(GAME).eep: $(TARGET)
 $(GAME).lss: $(TARGET)
 	avr-objdump -h -S $< > $@
 
-BADAPPLE.uze: $(GAME).hex $(BADAPPLE_DATA) ../gameinfo_badapple.properties
+build/BADAPPLE_BUNDLE_1BPP.BA5: $(BADAPPLE_DATA) $(ENGLISH_DATA) ../tools/bundle_ba5h.py
+	@mkdir -p build
+	$(PYTHON) ../tools/bundle_ba5h.py $@ $(BADAPPLE_DATA) $(ENGLISH_DATA)
+build/BADAPPLE_BUNDLE_2BPP.BA5: $(BADAPP4C_DATA) $(BADENG4C_DATA) ../tools/bundle_ba5h.py
+	@mkdir -p build
+	$(PYTHON) ../tools/bundle_ba5h.py $@ $(BADAPP4C_DATA) $(BADENG4C_DATA)
+
+BADAPPLE.uze: $(GAME).hex build/BADAPPLE_BUNDLE_1BPP.BA5 ../gameinfo_badapple.properties
 	$(PACKROM) $< $@ ../gameinfo_badapple.properties
+BADAPP4C.uze: $(GAME).hex build/BADAPPLE_BUNDLE_2BPP.BA5 ../gameinfo_badapple4c.properties
+	$(PACKROM) $< $@ ../gameinfo_badapple4c.properties
 BADENG.uze: $(GAME).hex $(ENGLISH_DATA) ../gameinfo_english.properties
 	$(PACKROM) $< $@ ../gameinfo_english.properties
 BADSAND.uze: $(GAME).hex $(SANDVICH_DATA) ../gameinfo_sandvich.properties

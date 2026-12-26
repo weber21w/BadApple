@@ -14,8 +14,9 @@ Audio:
   - Decoded by ba5h_decode_brr4_asm() during VBlank into double-buffered mix_buf (524 B)
 
 Player & Packaging (UzeBadApple.c):
-  - Compact BADAPPLE.uze packages Japanese Bad Apple (English outlined subs) (25.65 MB raw, ~10.4 MiB zipped)
-  - Separate BADENG.BA5 / BADENG.uze provides the English cover at full 4:3 (16.89 MB raw, ~10.0 MiB zipped)
+  - BADAPPLE.uze bundles JP (English outlined subs) + ENG at 576x448i 1bpp (42.53 MB raw, 20.4 MiB zipped)
+  - BADAPP4C.uze bundles JP (4-shade anti-aliased subs) + ENG at 288x448i 2bpp 4-color (52.37 MB raw, 26.1 MiB zipped)
+  - Both bundles work standalone or side-by-side on the same SD card (4 menu entries)
   - Auto-discovers any valid *.BA5 file in the SD root directory (PF_USE_DIR=1), plus backward-compatible *.UZE / concatenated stream support
   - Remembers last-selected menu item across playback/SELECT returns
   - PAUSED screen displays live MM:SS / MM:SS timestamp + progress bar
@@ -23,8 +24,10 @@ Player & Packaging (UzeBadApple.c):
   - Direct SD CMD18 streaming (zero SPI RAM), verified starvation-free at sd-token-wait=64
 
 Active Streams (data/*.BA5):
-  - BADAPPLE.BA5  25.58 MB  (English outlined subtitles, FIFO_min 301/2048 @ wait=64)
-  - BADENG.BA5    16.89 MB  (English cover, full 4:3 cropped, FIFO_min 391/2048 @ wait=64)
+  - BADAPPLE.BA5  25.58 MB  (1bpp, English outlined subtitles, FIFO_min 301/2048 @ wait=64)
+  - BADENG.BA5    16.89 MB  (1bpp, English cover, full 4:3 cropped, FIFO_min 391/2048 @ wait=64)
+  - BADAPP4C.BA5  30.67 MB  (2bpp 4-color 00,52,AD,FF, English subtitles, FIFO_min 331/2048 @ wait=64)
+  - BADENG4C.BA5  21.64 MB  (2bpp 4-color 00,52,AD,FF, English cover, FIFO_min 351/2048 @ wait=64)
   - BADSAND.BA5   22.60 MB  (TF2 Bad Sandvich, English outlined subtitles, FIFO_min 283/2048 @ wait=64)
   - MECHANIS.BA5  40.28 MB  (Pass 4L blur + bottom band subtitles, FIFO_min 380/2048 @ wait=64)
   - MONARCH.BA5   38.18 MB  (Pass 4L blur + bottom band subtitles, FIFO_min 375/2048 @ wait=64)

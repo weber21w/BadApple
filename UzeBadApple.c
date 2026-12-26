@@ -41,15 +41,17 @@
 #error FIFO capacity must exceed the fill target
 #endif
 
-#define KNOWN_MEDIA_COUNT    7u
+#define KNOWN_MEDIA_COUNT    9u
 #define MAX_MEDIA            16u
 #define MEDIA_BAD_APPLE      0u
 #define MEDIA_ENGLISH        1u
-#define MEDIA_SANDVICH       2u
-#define MEDIA_MECHANISMS     3u
-#define MEDIA_MONARCH        4u
-#define MEDIA_GALAPAGOS      5u
-#define MEDIA_GHOSTRIDER     6u
+#define MEDIA_BAD_APPLE_4C   2u
+#define MEDIA_ENGLISH_4C     3u
+#define MEDIA_SANDVICH       4u
+#define MEDIA_MECHANISMS     5u
+#define MEDIA_MONARCH        6u
+#define MEDIA_GALAPAGOS      7u
+#define MEDIA_GHOSTRIDER     8u
 
 #define MENU_W               144u
 #define MENU_H               112u
@@ -100,6 +102,8 @@ volatile u16 sd_bench_max;
 
 static const char media_base_badapple[]   PROGMEM = "BADAPPLE";
 static const char media_base_english[]    PROGMEM = "BADENG";
+static const char media_base_badapple4c[] PROGMEM = "BADAPP4C";
+static const char media_base_english4c[]  PROGMEM = "BADENG4C";
 static const char media_base_sandvich[]   PROGMEM = "BADSAND";
 static const char media_base_mechanisms[] PROGMEM = "MECHANIS";
 static const char media_base_monarch[]    PROGMEM = "MONARCH";
@@ -109,6 +113,8 @@ static const char ext_uze[]               PROGMEM = ".UZE";
 
 static const char title_badapple[]   PROGMEM = "BAD APPLE";
 static const char title_english[]    PROGMEM = "BAD APPLE(ENG)";
+static const char title_badapple4c[] PROGMEM = "BAD APPLE 4C";
+static const char title_english4c[]  PROGMEM = "BAD APPLE(ENG) 4C";
 static const char title_sandvich[]   PROGMEM = "BAD SANDVICH";
 static const char title_mechanisms[] PROGMEM = "MECHANISMS";
 static const char title_monarch[]    PROGMEM = "MONARCH";
@@ -180,6 +186,8 @@ static void sd_release(void){
 static PGM_P known_base_P(u8 id){
     if(id==MEDIA_BAD_APPLE) return media_base_badapple;
     if(id==MEDIA_ENGLISH) return media_base_english;
+    if(id==MEDIA_BAD_APPLE_4C) return media_base_badapple4c;
+    if(id==MEDIA_ENGLISH_4C) return media_base_english4c;
     if(id==MEDIA_SANDVICH) return media_base_sandvich;
     if(id==MEDIA_MECHANISMS) return media_base_mechanisms;
     if(id==MEDIA_MONARCH) return media_base_monarch;
@@ -190,6 +198,8 @@ static PGM_P known_base_P(u8 id){
 static PGM_P known_title_P(u8 id){
     if(id==MEDIA_BAD_APPLE) return title_badapple;
     if(id==MEDIA_ENGLISH) return title_english;
+    if(id==MEDIA_BAD_APPLE_4C) return title_badapple4c;
+    if(id==MEDIA_ENGLISH_4C) return title_english4c;
     if(id==MEDIA_SANDVICH) return title_sandvich;
     if(id==MEDIA_MECHANISMS) return title_mechanisms;
     if(id==MEDIA_MONARCH) return title_monarch;
@@ -220,7 +230,9 @@ static u8 stem_matches_P(const char *fname, PGM_P stem_P){
 
 static u8 entry_known_rank(const MediaEntry *e){
     u8 id;
-    if(e->kind==MEDIA_SRC_EMBED_UZE) return MEDIA_ENGLISH;
+    if(e->kind==MEDIA_SRC_EMBED_UZE){
+        return stem_matches_P(e->fname,media_base_badapple4c) ? MEDIA_ENGLISH_4C : MEDIA_ENGLISH;
+    }
     for(id=0;id<KNOWN_MEDIA_COUNT;id++){
         if(stem_matches_P(e->fname,known_base_P(id))) return id;
     }
@@ -250,7 +262,9 @@ static u8 stem_is_listed(const char *fn){
     u8 i;
     for(i=0;i<media_count;i++){
         if(media_list[i].kind==MEDIA_SRC_EMBED_UZE){
-            if(stem_matches_P(fn,media_base_english)) return 1u;
+            PGM_P emb=stem_matches_P(media_list[i].fname,media_base_badapple4c)
+                      ? media_base_english4c : media_base_english;
+            if(stem_matches_P(fn,emb)) return 1u;
         }else if(same_stem(media_list[i].fname,fn)){
             return 1u;
         }
@@ -361,19 +375,22 @@ static u8 scan_media(void){
     fr=pf_mount(&fs); sd_release();
     if(fr!=FR_OK) return 0u;
 
-    /* 1. Probe BADAPPLE.UZE first so concatenated JP+ENG bundles expose both
-     *    titles from a single .UZE file in O(1) sector reads. */
-    known_uze_filename(MEDIA_BAD_APPLE,fn);
-    if(probe_file_stream(fn,UZE_DEPENDENCY_BASE,&next_off,&base0_lba)){
-        strcpy(media_list[media_count].fname,fn);
-        media_list[media_count].base=UZE_DEPENDENCY_BASE;
-        media_list[media_count].kind=MEDIA_SRC_UZE;
-        media_count++;
-        if(media_count<MAX_MEDIA && probe_embedded_stream(base0_lba,next_off)){
+    /* 1. Probe BADAPPLE.UZE and BADAPP4C.UZE first so concatenated JP+ENG bundles
+     *    expose both titles from a single .UZE file in O(1) sector reads. */
+    for(i=0u;i<2u;i++){
+        u8 bid=(i==0u) ? MEDIA_BAD_APPLE : MEDIA_BAD_APPLE_4C;
+        known_uze_filename(bid,fn);
+        if(media_count<MAX_MEDIA && probe_file_stream(fn,UZE_DEPENDENCY_BASE,&next_off,&base0_lba)){
             strcpy(media_list[media_count].fname,fn);
-            media_list[media_count].base=next_off;
-            media_list[media_count].kind=MEDIA_SRC_EMBED_UZE;
+            media_list[media_count].base=UZE_DEPENDENCY_BASE;
+            media_list[media_count].kind=MEDIA_SRC_UZE;
             media_count++;
+            if(media_count<MAX_MEDIA && probe_embedded_stream(base0_lba,next_off)){
+                strcpy(media_list[media_count].fname,fn);
+                media_list[media_count].base=next_off;
+                media_list[media_count].kind=MEDIA_SRC_EMBED_UZE;
+                media_count++;
+            }
         }
     }
 
