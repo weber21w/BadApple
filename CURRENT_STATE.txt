@@ -12,8 +12,9 @@ Audio:
   - Decoded by ba5h_decode_brr4_asm() during VBlank into double-buffered mix_buf (524 B)
 
 Player & Packaging (UzeBadApple.c):
-  - Single flagship BADAPPLE.uze bundles Japanese Bad Apple (English outlined subs) + English Bad Apple cover (40.29 MB)
-  - Auto-discovers any valid *.BA5 file in the SD root directory (PF_USE_DIR=1), plus backward-compatible *.UZE fallback
+  - Compact BADAPPLE.uze packages Japanese Bad Apple (English outlined subs) (25.65 MB raw, ~10.4 MiB zipped)
+  - Separate BADENG.BA5 sidecar provides the English cover (14.65 MB raw, ~8.7 MiB zipped)
+  - Auto-discovers any valid *.BA5 file in the SD root directory (PF_USE_DIR=1), plus backward-compatible *.UZE / concatenated stream support
   - Remembers last-selected menu item across playback/SELECT returns
   - PAUSED screen displays live MM:SS / MM:SS timestamp + progress bar
   - Direct SD CMD18 streaming (zero SPI RAM), verified starvation-free at sd-token-wait=64

@@ -7,7 +7,7 @@ A full-motion interlaced video player for the stock ATmega644 **Uzebox** (no SPI
 - **Transport**: Direct SD `CMD18` into a hardware-aligned `2,048 B` FIFO (`0x0800..0x0FFF`, 2-cycle wrap), zero-byte active-video solid-span SD pumping, wrap-safe `SPARSE_BATCH` / `FAST_SPAN_COPY` / `RAW_72`, verified starvation-free at `sd-token-wait=64`.
 - **UI & Media Packaging**:
   - Crisp **`144×112` square-pixel menu** (up to 9 titles visible without scrolling, up to 16 total) with cursor memory across returns.
-  - **Self-contained `BADAPPLE.uze`** bundling both Japanese Bad Apple (with English outlined subtitles) and the English cover in one file (`40.29 MB`).
+  - **Compact `BADAPPLE.uze`** (`25.65 MB` raw, ~`10.4 MiB` zipped) with Japanese Bad Apple + English outlined subtitles, paired with **`BADENG.BA5`** (`14.65 MB` raw, ~`8.7 MiB` zipped) for the English cover so each stays well under 16 MB zipped.
   - **Automatic `*.BA5` SD card discovery** (`PF_USE_DIR=1`): drop any `*.BA5` encoded with `tools/encode_source_to_ba5h.py` onto the SD card root alongside `BADAPPLE.uze` — no recompilation or extra bootloader entries needed.
   - **Pause & Seek**: `START` pauses with a live `MM:SS / MM:SS` timestamp and progress bar; `LEFT`/`RIGHT` (tap or hold) seek ±5 s using the appended paired-frame seek table; `SELECT` returns to the menu.
 
@@ -32,7 +32,7 @@ Requires `avr-gcc`, `packrom`, `ffmpeg`/`ffprobe`, Python 3 + Pillow, and a host
 cd default
 make player          # build BADMEDIA.elf / .hex and run SRAM + cycle checks
 make native-encoder  # compile host C99 encoder tools/encode_ba5h
-make all             # build player + bundle BADAPPLE.uze (JP+ENG) + pack all available .uze ROMs
+make all             # build player + pack all available .uze ROMs
 ```
 
 ### Encoding Custom Videos (`*.BA5`)
@@ -59,9 +59,8 @@ python3 tools/verify_ba5h.py MYVIDEO.BA5
 
 | File | Description | Stream Size | `FIFO_min` (at `wait=64`) |
 |---|---|---:|---:|
-| `BADAPPLE.BA5` | Bad Apple!! (JP, English outlined subs) | 25.58 MB | `301 / 2048` |
-| `BADENG.BA5` | Bad Apple!! (English cover) | 14.65 MB | `465 / 2048` |
-| `BADAPPLE.uze` | Player + bundled `BADAPPLE` + `BADENG` | 40.29 MB | — |
+| `BADAPPLE.uze` | Player + Japanese Bad Apple (English outlined subs) | 25.65 MB | `301 / 2048` |
+| `BADENG.BA5` | Bad Apple!! (English cover sidecar) | 14.65 MB | `465 / 2048` |
 | `BADSAND.BA5` | TF2 Bad Sandvich (English outlined subs) | 22.60 MB | `283 / 2048` |
 | `MECHANIS.BA5` | Mechanisms of Omniscience (subtitled) | 40.28 MB | `380 / 2048` |
 | `MONARCH.BA5` | Monarch Omega (subtitled) | 38.18 MB | `375 / 2048` |

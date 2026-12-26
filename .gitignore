@@ -8,6 +8,7 @@
 *.uze
 *.BA5
 *.ba5
+*.zip
 *.exe
 default/build/
 default/.build-config-*

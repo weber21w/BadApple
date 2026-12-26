@@ -8,9 +8,9 @@ BA5H v1 source mapping (576x448i 1bpp + SNES BRR4):
   galapogos-bw.mp4               -> GALAPAGO.BA5  (Galapagos B&W)
   ghostrider.mp4                 -> GHOSTRDR.BA5  (Ghostrider B&W)
 
-BADAPPLE.uze bundles BADAPPLE.BA5 + BADENG.BA5 into a single self-contained ROM.
-All *.BA5 files can also be dropped directly onto the SD card root next to BADAPPLE.uze;
-the player auto-discovers any valid *.BA5 file via PF_USE_DIR=1.
+BADAPPLE.uze packages BADAPPLE.BA5 (Japanese Bad Apple with English outlined subs)
+so each zipped attachment stays well under 16 MB; drop BADENG.BA5 (and any other *.BA5)
+onto the SD card root next to BADAPPLE.uze and the player auto-discovers them via PF_USE_DIR=1.
 
 Generated .BA5 files are persistent caches reused by ordinary make. Use
 `make -C default reencode-<name>` to regenerate an individual stream.

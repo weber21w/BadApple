@@ -233,11 +233,7 @@ $(GAME).eep: $(TARGET)
 $(GAME).lss: $(TARGET)
 	avr-objdump -h -S $< > $@
 
-BADAPPLE_BUNDLE = build/BADAPPLE_DUAL.BA5
-$(BADAPPLE_BUNDLE): $(BADAPPLE_DATA) $(if $(ENGLISH_AVAILABLE),$(ENGLISH_DATA)) ../tools/bundle_ba5h.py
-	$(PYTHON) ../tools/bundle_ba5h.py $@ $(BADAPPLE_DATA) $(if $(ENGLISH_AVAILABLE),$(ENGLISH_DATA))
-
-BADAPPLE.uze: $(GAME).hex $(BADAPPLE_BUNDLE) ../gameinfo_badapple.properties
+BADAPPLE.uze: $(GAME).hex $(BADAPPLE_DATA) ../gameinfo_badapple.properties
 	$(PACKROM) $< $@ ../gameinfo_badapple.properties
 BADENG.uze: $(GAME).hex $(ENGLISH_DATA) ../gameinfo_english.properties
 	$(PACKROM) $< $@ ../gameinfo_english.properties
