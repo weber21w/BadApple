@@ -57,6 +57,10 @@
 #define MENU_BYTES           (MENU_STRIDE * MENU_H)
 #define MENU_VISIBLE_ROWS    9u
 #define BUFFER_RENDER_LINES  28u   /* 14 menu rows at 2x vertical scale (252 B << scratch) */
+#define SD_BENCH_BLOCKS      128u  /* 64 KB sequential CMD18 speed check on boot */
+#define SD_BENCH_MAX_AVG     64u   /* matches encoder --sd-token-wait 64 budget */
+#define SD_BENCH_MAX_PEAK    1024u /* max single-sector stall absorbed by 2 KB FIFO */
+#define SD_BENCH_TIMEOUT     4096u /* hard per-sector wait limit (~2.8 ms) */
 
 extern BYTE rcv_spi(void);
 extern BYTE uzv_sd_stream_start(DWORD lba);
@@ -87,8 +91,12 @@ static u8 media_count;
 static char last_selected_fname[13];
 static u32 last_selected_base;
 static u8 audio_write_bank;
+static u8 sd_bench_done;
 
 volatile u8 rle3_stream_error;
+volatile u8 sd_bench_status;  /* 0=not run, 1=pass, 2=too slow, 3=CMD18 error */
+volatile u16 sd_bench_avg;
+volatile u16 sd_bench_max;
 
 static const char media_base_badapple[]   PROGMEM = "BADAPPLE";
 static const char media_base_english[]    PROGMEM = "BADENG";
@@ -599,14 +607,156 @@ static u8 restore_selected(void){
     return 0u;
 }
 
+static void fmt_u16(u16 v, char *dst){
+    char tmp[6];
+    u8 n=0u,i;
+    if(!v){ dst[0]='0'; dst[1]='\0'; return; }
+    while(v){
+        tmp[n++]=(char)('0'+(v%10u));
+        v/=10u;
+    }
+    for(i=0u;i<n;i++) dst[i]=tmp[(u8)(n-1u-i)];
+    dst[n]='\0';
+}
+
+static void bench_drain_514(void){
+    u16 rem=513u;
+    SPDR=0xffu;
+    while(rem--){
+        while(!(SPSR&(1u<<SPIF))){}
+        (void)SPDR;
+        SPDR=0xffu;
+    }
+    while(!(SPSR&(1u<<SPIF))){}
+    (void)SPDR;
+}
+
+/* Cold-boot CMD18 inter-sector token-wait benchmark (~60 ms over 128 sectors).
+ * Uses pipelined SPI polling (~22 cycles/byte) with render_lines_count == 0
+ * (VBlank-equivalent HSync ISR duty) to measure the same steady-state wait
+ * budget enforced by --sd-token-wait 64. Returns: 1=pass, 2=slow, 3=read err. */
+static u8 benchmark_sd_card(void){
+    const MediaEntry *e=&media_list[0];
+    u32 seek_pos=(e->kind==MEDIA_SRC_BA5) ? 0UL : UZE_DEPENDENCY_BASE;
+    UINT br=0u;
+    DWORD start_lba;
+    u32 file_sectors,total_wait=0UL;
+    u16 blocks,b,max_wait=0u;
+    u8 ok=1u;
+
+    sd_bench_avg=0u;
+    sd_bench_max=0u;
+    if(pf_open(e->fname)!=FR_OK){ sd_release(); return 3u; }
+    sd_release();
+    if(fs.fsize<=seek_pos+1024UL) return 3u;
+    if(pf_lseek(seek_pos)!=FR_OK || fs.fptr!=seek_pos){ sd_release(); return 3u; }
+    sd_release();
+    if(pf_read(rle3_fifo,128u,&br)!=FR_OK || br!=128u){ sd_release(); return 3u; }
+    sd_release();
+
+    start_lba=fs.dsect;
+    file_sectors=(fs.fsize-seek_pos)>>9;
+    if(file_sectors<2UL) return 3u;
+    blocks=(file_sectors>=(u32)(SD_BENCH_BLOCKS+1u)) ? SD_BENCH_BLOCKS : (u16)(file_sectors-1u);
+
+    if(uzv_sd_stream_start(start_lba)!=0u){
+        (void)uzv_sd_stream_stop();
+        return 3u;
+    }
+    for(b=0u;b<blocks;b++){
+        u16 wait=0u;
+        u8 rc;
+        bench_drain_514();
+        SPDR=0xffu;
+        for(;;){
+            while(!(SPSR&(1u<<SPIF))){}
+            rc=SPDR;
+            if(rc==0xfeu) break;
+            if(rc!=0xffu){ ok=0u; break; }
+            SPDR=0xffu;
+            wait++;
+            if(wait>=SD_BENCH_TIMEOUT){
+                while(!(SPSR&(1u<<SPIF))){}
+                (void)SPDR;
+                ok=0u;
+                break;
+            }
+        }
+        if(!ok) break;
+        total_wait+=(u32)wait;
+        if(wait>max_wait) max_wait=wait;
+    }
+    if(ok) bench_drain_514();
+    if(uzv_sd_stream_stop()!=0u) ok=0u;
+
+    sd_bench_avg=(u16)((total_wait+(u32)(blocks>>1))/(u32)blocks);
+    sd_bench_max=max_wait;
+    if(!ok) return 3u;
+    if(sd_bench_avg>SD_BENCH_MAX_AVG || sd_bench_max>SD_BENCH_MAX_PEAK) return 2u;
+    return 1u;
+}
+
+static void build_sd_warning_screen(u8 status){
+    u16 i;
+    char num[6];
+    for(i=0;i<FIFO_BYTES;i++) rle3_fifo[i]=0u;
+    if(status==2u){
+        menu_text_P(36u,8u,PSTR("SLOW SD CARD"));
+        menu_hline(18u,125u,18u);
+        menu_text_P(24u,26u,PSTR("AVG WAIT:"));
+        fmt_u16(sd_bench_avg,num);
+        menu_text(84u,26u,num);
+        menu_text_P(24u,36u,PSTR("MAX WAIT:"));
+        fmt_u16(sd_bench_max,num);
+        menu_text(84u,36u,num);
+        menu_text_P(24u,46u,PSTR("LIMIT: 64 / 1024"));
+        menu_text_P(18u,62u,PSTR("PLAYBACK MAY STALL"));
+        menu_text_P(27u,72u,PSTR("ON DENSE SCENES"));
+        menu_text_P(21u,82u,PSTR("TRY A FASTER CARD"));
+    }else{
+        menu_text_P(33u,8u,PSTR("SD SPEED TEST"));
+        menu_hline(18u,125u,18u);
+        menu_text_P(21u,34u,PSTR("CMD18 READ FAILED"));
+        menu_text_P(24u,48u,PSTR("CHECK OR REPLACE"));
+        menu_text_P(39u,58u,PSTR("THE SD CARD"));
+    }
+    menu_text_P(21u,98u,PSTR("START TO CONTINUE"));
+}
+
+static void show_sd_warning(u8 status){
+    u16 last,joy,pressed;
+    build_sd_warning_screen(status);
+    start_full_menu();
+    last=ReadJoypad(0);
+    for(;;){
+        WaitVsync(1);
+        joy=ReadJoypad(0);
+        pressed=(u16)(joy&(u16)~last);
+        last=joy;
+        if(pressed&(BTN_START|BTN_A)) return;
+    }
+}
+
+static void run_boot_sd_check(void){
+    if(sd_bench_done || !media_count) return;
+    sd_bench_done=1u;
+    sd_bench_status=benchmark_sd_card();
+    if(sd_bench_status!=1u){
+        show_sd_warning(sd_bench_status);
+    }
+}
+
 static u8 choose_media(void){
     u8 selected;
-    u16 last=0u,joy,pressed;
+    u16 last,joy,pressed;
 
+    set_render_lines(0u);
     (void)scan_media();
+    run_boot_sd_check();
     selected=restore_selected();
     build_menu(selected);
     start_full_menu();
+    last=ReadJoypad(0);
 
     for(;;){
         WaitVsync(1);
@@ -628,10 +778,13 @@ static u8 choose_media(void){
                 WaitVsync(1);
                 return selected;
             }
+            set_render_lines(0u);
             (void)scan_media();
+            run_boot_sd_check();
             selected=restore_selected();
             build_menu(selected);
             start_full_menu();
+            last=ReadJoypad(0);
         }
     }
 }

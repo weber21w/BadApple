@@ -17,6 +17,7 @@ Player & Packaging (UzeBadApple.c):
   - Auto-discovers any valid *.BA5 file in the SD root directory (PF_USE_DIR=1), plus backward-compatible *.UZE / concatenated stream support
   - Remembers last-selected menu item across playback/SELECT returns
   - PAUSED screen displays live MM:SS / MM:SS timestamp + progress bar
+  - Cold-boot 128-sector CMD18 SD speed check warns before the menu if avg wait > 64 or max wait > 1024 (START continues)
   - Direct SD CMD18 streaming (zero SPI RAM), verified starvation-free at sd-token-wait=64
 
 Active Streams (data/*.BA5):

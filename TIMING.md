@@ -40,10 +40,10 @@ With `BADAPPLE_TRUE_INTERLACE=1`, `kernelPatch/uzeboxVideoEngineCore.s` alternat
 
 | Region | Address | Size | Purpose |
 |---|---|---:|---|
-| `.data` + `.bss` | `0x0100..0x04B1` | `946 B` | Kernel, `mix_buf[524]`, PetitFATFS `FATFS`, `media_list[16]` |
-| Stack (grows down) | `0x07FF` down | `846 B` | Relocated in `.init8` (`ba4g_init_split_stack`) |
+| `.data` + `.bss` | `0x0100..0x04B7` | `952 B` | Kernel, `mix_buf[524]`, PetitFATFS `FATFS`, `media_list[16]` |
+| Stack (grows down) | `0x07FF` down | `840 B` | Relocated in `.init8` (`ba4g_init_split_stack`) |
 | `.ba5h_fifo` | `0x0800..0x0FFF` | `2,048 B` | `rle3_fifo[2048]` (`2048`-byte aligned for 2-clock `andi/ori` wrap) |
 | `.ba5h_linebuf` | `0x1000..0x104F` | `80 B` | `ba5h_linebuf[72]` + `8 B` pad (`256`-byte aligned) |
-| Flash Program | `0x0000..0x8933` | `35,124 B` | Code + `ba5h_linebuf_table` (`8.7 KB`) + `ba5h_raw_table` (`8.2 KB`), `53.6%` of `64 KB` |
+| Flash Program | `0x0000..0x8F69` | `36,714 B` | Code + `ba5h_linebuf_table` (`8.7 KB`) + `ba5h_raw_table` (`8.2 KB`), `56.0%` of `64 KB` |
 
 Static layout and table alignment/stride invariants are enforced on every build by `tools/check_sram_usage.py` and `tools/check_ba5h_cycles.py`.

@@ -9,6 +9,7 @@ A full-motion interlaced video player for the stock ATmega644 **Uzebox** (no SPI
   - Crisp **`144×112` square-pixel menu** (up to 9 titles visible without scrolling, up to 16 total) with cursor memory across returns.
   - **Compact `BADAPPLE.uze`** (`25.65 MB` raw, ~`10.4 MiB` zipped) with Japanese Bad Apple + English outlined subtitles, paired with **`BADENG.BA5`** (`14.65 MB` raw, ~`8.7 MiB` zipped) for the English cover so each stays well under 16 MB zipped.
   - **Automatic `*.BA5` SD card discovery** (`PF_USE_DIR=1`): drop any `*.BA5` encoded with `tools/encode_source_to_ba5h.py` onto the SD card root alongside `BADAPPLE.uze` — no recompilation or extra bootloader entries needed.
+  - **Startup SD Speed Check**: Runs a ~60 ms `128`-sector `CMD18` benchmark on cold boot before showing the menu; warns with measured `AVG WAIT` / `MAX WAIT` (vs `64 / 1024`) if a card is too slow for dense scenes (`START` continues to the menu).
   - **Pause & Seek**: `START` pauses with a live `MM:SS / MM:SS` timestamp and progress bar; `LEFT`/`RIGHT` (tap or hold) seek ±5 s using the appended paired-frame seek table; `SELECT` returns to the menu.
 
 ## Controls
