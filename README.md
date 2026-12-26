@@ -1,0 +1,75 @@
+# UzeBadApple — BA5H 576×448i 1bpp + SNES BRR4 Video Player for Uzebox
+
+A full-motion interlaced video player for the stock ATmega644 **Uzebox** (no SPI RAM required) streaming directly from SD card over raw `CMD18`:
+
+- **Video**: **576×448i** true 525i interlaced 1bpp monochrome (`224` active scanlines/field, alternating `T253`/`T254` fields at `59.94 Hz`), exact `2.500` clocks/pixel (`20` clocks/byte, alternating `2,3,2,3` cadence across `1,440` active clocks) with 0-cycle jitter-compensated NTSC HSync.
+- **Audio**: **15,720 Hz authentic SNES BRR4** (4-bit ADPCM with 4 adaptive 2nd-order IIR filters, `152 B/field` = `262` samples/field), decoded in AVR assembly (`ba5h_decode_brr4_asm`) during VBlank into a `524 B` double-buffered PWM ring.
+- **Transport**: Direct SD `CMD18` into a hardware-aligned `2,048 B` FIFO (`0x0800..0x0FFF`, 2-cycle wrap), zero-byte active-video solid-span SD pumping, wrap-safe `SPARSE_BATCH` / `FAST_SPAN_COPY` / `RAW_72`, verified starvation-free at `sd-token-wait=64`.
+- **UI & Media Packaging**:
+  - Crisp **`144×112` square-pixel menu** (up to 9 titles visible without scrolling, up to 16 total) with cursor memory across returns.
+  - **Self-contained `BADAPPLE.uze`** bundling both Japanese Bad Apple (with English outlined subtitles) and the English cover in one file (`40.29 MB`).
+  - **Automatic `*.BA5` SD card discovery** (`PF_USE_DIR=1`): drop any `*.BA5` encoded with `tools/encode_source_to_ba5h.py` onto the SD card root alongside `BADAPPLE.uze` — no recompilation or extra bootloader entries needed.
+  - **Pause & Seek**: `START` pauses with a live `MM:SS / MM:SS` timestamp and progress bar; `LEFT`/`RIGHT` (tap or hold) seek ±5 s using the appended paired-frame seek table; `SELECT` returns to the menu.
+
+## Controls
+
+| Screen | Input | Action |
+|---|---|---|
+| Menu | `UP` / `DOWN` | Move cursor |
+| Menu | `A` / `START` | Play selected video |
+| Playback | `LEFT` / `RIGHT` | Seek −5 s / +5 s (hold to auto-repeat) |
+| Playback | `START` | Pause (shows `MM:SS / MM:SS` + progress bar) |
+| Playback | `SELECT` | Return to menu (remembers cursor) |
+| Pause | `START` | Resume |
+| Pause | `LEFT` / `RIGHT` | Seek −5 s / +5 s and resume |
+| Pause | `SELECT` | Return to menu |
+
+## Building
+
+Requires `avr-gcc`, `packrom`, `ffmpeg`/`ffprobe`, Python 3 + Pillow, and a host C99 compiler (`cc`).
+
+```sh
+cd default
+make player          # build BADMEDIA.elf / .hex and run SRAM + cycle checks
+make native-encoder  # compile host C99 encoder tools/encode_ba5h
+make all             # build player + bundle BADAPPLE.uze (JP+ENG) + pack all available .uze ROMs
+```
+
+### Encoding Custom Videos (`*.BA5`)
+
+Any video can be converted to a drop-in `.BA5` file and placed on the SD card root next to `BADAPPLE.uze`:
+
+```sh
+python3 tools/encode_source_to_ba5h.py input.mp4 MYVIDEO.BA5 \
+  --audio-peak-normalize --deadband 0 --transport-floor 400 --sd-token-wait 64
+```
+
+Optional flags:
+- `--subtitles subs.srt --subtitle-style outline --subtitle-size 26 --subtitle-stroke 4` — crisp white text with thick black outline directly over video (`--subtitle-style band` for a solid black bottom band, `--subtitle-style split-outline` for top/bottom bilingual lines).
+- `--prefilter "gblur=sigma=6.25:sigmaV=2.5"` — isotropic pre-blur for noisy/live-action sources (with `--deadband 8`).
+- `--duration SECONDS` — trim source length.
+
+Verify any generated `.BA5` stream offline before putting it on an SD card:
+
+```sh
+python3 tools/verify_ba5h.py MYVIDEO.BA5
+```
+
+## Included Streams & Verified Sizes (`wait=64`)
+
+| File | Description | Stream Size | `FIFO_min` (at `wait=64`) |
+|---|---|---:|---:|
+| `BADAPPLE.BA5` | Bad Apple!! (JP, English outlined subs) | 25.58 MB | `301 / 2048` |
+| `BADENG.BA5` | Bad Apple!! (English cover) | 14.65 MB | `465 / 2048` |
+| `BADAPPLE.uze` | Player + bundled `BADAPPLE` + `BADENG` | 40.29 MB | — |
+| `BADSAND.BA5` | TF2 Bad Sandvich (English outlined subs) | 22.60 MB | `283 / 2048` |
+| `MECHANIS.BA5` | Mechanisms of Omniscience (subtitled) | 40.28 MB | `380 / 2048` |
+| `MONARCH.BA5` | Monarch Omega (subtitled) | 38.18 MB | `375 / 2048` |
+| `GALAPAGO.BA5` | Galapagos B&W | 18.60 MB | `518 / 2048` |
+| `GHOSTRDR.BA5` | Ghostrider B&W | 7.45 MB | `521 / 2048` |
+
+## Architecture & Docs
+
+- [FORMAT.md](FORMAT.md) — `BA5H` v1 container header, scanline opcodes, SNES BRR4 layout, seek table, and dual-stream `.UZE` bundling.
+- [TIMING.md](TIMING.md) — `576×448i` scanline timing, `TIMER1_COMPB` jitter-compensated HSync, HBlank wrap-safe budgets, and SRAM/Flash map.
+- [CURRENT_STATE.txt](CURRENT_STATE.txt) — Quick summary of current firmware footprint and verified stream stats.

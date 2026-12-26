@@ -1,0 +1,28 @@
+BA5H v1 (576x448i 1bpp + SNES BRR4) — Current Production State
+
+Video:
+  - 576x448i true 525i interlace (T253/T254 alternating fields, 224 active lines/field)
+  - 1bpp monochrome (0x00 Black / 0xFF White), exact 20 clocks per 8 pixels (2.500 clocks/px, 2,3,2,3 cadence)
+  - Zero-byte automatic solid-span SD pumping + wrap-safe SPARSE_BATCH / FAST_SPAN_COPY / RAW_72
+  - Exact 0-cycle NTSC HSync (cbi=47, sbi=183, x=0 out=347, x=576 black=1787)
+  - 144x112 1bpp square-pixel menu (up to 9 titles visible without scrolling, up to 16 total)
+
+Audio:
+  - Authentic SNES BRR4 (4-bit ADPCM, 4 adaptive 2nd-order IIR filters, 152 B/field = 262 samples @ 15,720 Hz)
+  - Decoded by ba5h_decode_brr4_asm() during VBlank into double-buffered mix_buf (524 B)
+
+Player & Packaging (UzeBadApple.c):
+  - Single flagship BADAPPLE.uze bundles Japanese Bad Apple (English outlined subs) + English Bad Apple cover (40.29 MB)
+  - Auto-discovers any valid *.BA5 file in the SD root directory (PF_USE_DIR=1), plus backward-compatible *.UZE fallback
+  - Remembers last-selected menu item across playback/SELECT returns
+  - PAUSED screen displays live MM:SS / MM:SS timestamp + progress bar
+  - Direct SD CMD18 streaming (zero SPI RAM), verified starvation-free at sd-token-wait=64
+
+Active Streams (data/*.BA5):
+  - BADAPPLE.BA5  25.58 MB  (English outlined subtitles, FIFO_min 301/2048 @ wait=64)
+  - BADENG.BA5    14.65 MB  (English cover, FIFO_min 465/2048 @ wait=64)
+  - BADSAND.BA5   22.60 MB  (TF2 Bad Sandvich, English outlined subtitles, FIFO_min 283/2048 @ wait=64)
+  - MECHANIS.BA5  40.28 MB  (Pass 4L blur + bottom band subtitles, FIFO_min 380/2048 @ wait=64)
+  - MONARCH.BA5   38.18 MB  (Pass 4L blur + bottom band subtitles, FIFO_min 375/2048 @ wait=64)
+  - GALAPAGO.BA5  18.60 MB  (FIFO_min 518/2048 @ wait=64)
+  - GHOSTRDR.BA5   7.45 MB  (FIFO_min 521/2048 @ wait=64)

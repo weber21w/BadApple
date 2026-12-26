@@ -1,0 +1,28 @@
+# Compiled AVR & host binaries / build artifacts
+*.o
+*.elf
+*.hex
+*.eep
+*.lss
+*.map
+*.uze
+*.BA5
+*.ba5
+*.exe
+default/build/
+default/.build-config-*
+default/config.cfg
+default/eeprom.bin
+default/coderom.bin
+default/cheats/
+default/savestates/
+default/video/
+tools/encode_ba5h
+tools/__pycache__/
+__pycache__/
+
+# Raw source video media and intermediate caption dumps
+data/*.mp4
+data/*.mkv
+data/*-captions.json
+data/.ba5h-*/
