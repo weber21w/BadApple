@@ -10,6 +10,8 @@ extern volatile u8 rle3_sd_phase;
 extern volatile u16 rle3_fields_left;
 extern volatile u8 rle3_stream_idle;
 extern volatile u8 rle3_stream_error;
+extern volatile u8 ba5h_video_bpp;
+extern u8 ba5h_palette[4];
 extern u8 mix_buf[];
 extern volatile u16 mix_pos;
 extern volatile u16 ba_audio_write_ptr;

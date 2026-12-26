@@ -331,6 +331,14 @@ def main() -> int:
     ap.add_argument('--subtitle-size', type=int, default=30)
     ap.add_argument('--subtitle-style', choices=('band', 'outline', 'split-outline'), default='band')
     ap.add_argument('--subtitle-stroke', type=int, default=4)
+    ap.add_argument('--bpp', type=int, choices=(1, 2), default=1,
+                    help='1 = 576x448i 1bpp (default), 2 = 288x448i 4-color 2bpp')
+    ap.add_argument('--palette', default='00,52,AD,FF',
+                    help='2bpp 4-color Uzebox BBGGGRRR hex palette (default 00,52,AD,FF)')
+    ap.add_argument('--dither', choices=('none', 'bayer', 'h4'), default='none',
+                    help='2bpp dithering mode: none (default, cleanest), bayer (4x4), or h4 (4x1)')
+    ap.add_argument('--dither-strength', type=int, default=18,
+                    help='dither amplitude for 2bpp when --dither != none (0..64, default 18)')
     ap.add_argument('--deadband', type=int, default=0)
     ap.add_argument('--transport-safe', action='store_true', default=True)
     ap.add_argument('--no-transport-safe', action='store_false', dest='transport_safe')
@@ -381,7 +389,10 @@ def main() -> int:
             overlay_subtitles_on_raw(video_path, rendered_subs[0], rendered_subs[1], rendered_subs[2])
 
         enc = [str(exe), str(video_path), str(out_path), '--audio-u8', str(audio_path),
-               '--input-width', str(CLK_W), '--deadband', str(args.deadband)]
+               '--input-width', str(CLK_W), '--bpp', str(args.bpp), '--deadband', str(args.deadband)]
+        if args.bpp == 2:
+            enc += ['--palette', args.palette, '--dither', args.dither,
+                    '--dither-strength', str(args.dither_strength)]
         if args.pcm_raw:
             enc.append('--pcm-raw')
         if args.transport_safe:

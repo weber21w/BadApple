@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Generate exact 20-clock (2.500 clocks/pixel, exact 2,3,2,3 alternating cadence)
-Flash code-tile tables for BA5H (576x448i 1bpp):
-  1) videoModeBa5h/ba5h_linebuf_table.inc (256 x 17 words = 8,704 bytes)
-     - 8 pixels per 20 clocks (out at clk 0, 2, 5, 7, 10, 12, 15, 17).
-     - Solid bytes 0x00 (all black) and 0xFF (all white) branch to adjacent
-       zero-byte automatic active-video SD pump handlers (ba5h_solid_sd_00 / ff).
-  2) videoModeBa5h/ba5h_raw_table.inc     (256 x 16 words = 8,192 bytes)
-     - Renders RAW_72 scanlines directly from hardware-wrapped rle3_fifo
-       (0x0800..0x0FFF via 2-clock andi/ori) while writing ba5h_linebuf in-place!
+"""Generate exact 20-clock Flash code-tile tables for BA5H (1bpp 576x448i & 2bpp 288x448i):
+  1) videoModeBa5h/ba5h_linebuf_table.inc      (1bpp: 256 x 17w = 8,704 B, 2.5 c/px, 2,3,2,3)
+     - Solid bytes 0x00 and 0xFF branch to ba5h_solid_sd_00 / ff.
+  2) videoModeBa5h/ba5h_raw_table.inc          (1bpp: 256 x 16w = 8,192 B, 2.5 c/px, hw-wrap)
+  3) videoModeBa5h/ba5h_linebuf_2bpp_table.inc (2bpp: 256 x 15w = 7,680 B, exact 5.0 c/px)
+     - 4 pixels/byte from palette regs r2, r3, r4, r5 (out at clk 0, 5, 10, 15).
+     - All 4 solid bytes (0x00, 0x55, 0xAA, 0xFF) branch to ba5h_solid2_sd_XX!
+  4) videoModeBa5h/ba5h_raw_2bpp_table.inc     (2bpp: 256 x 14w = 7,168 B, exact 5.0 c/px, hw-wrap)
 """
 from pathlib import Path
 
 OUT_DIR = Path(__file__).resolve().parent.parent / 'videoModeBa5h'
-REG = {0: 'r2', 1: 'r5'}  # r2 = 0x00 Black, r5 = 0xFF White
+REG1 = {0: 'r2', 1: 'r5'}                  # 1bpp: r2 = Black, r5 = White
+REG2 = {0: 'r2', 1: 'r3', 2: 'r4', 3: 'r5'}  # 2bpp: 4-color header palette
 
 
 def emit_linebuf_table() -> str:
@@ -29,7 +29,7 @@ def emit_linebuf_table() -> str:
         bits = [(b >> (7 - k)) & 1 for k in range(8)]
         if b in (0x00, 0xFF):
             sfx = f'{b:02x}'
-            reg = REG[bits[0]]
+            reg = REG1[bits[0]]
             entry = [
                 f'    out  _SFR_IO_ADDR(DATA_PORT),{reg}',   # clk 0    (1w)
                 f'    cpi  r18,0x{b:02X}',                   # clk 1    (1w)
@@ -55,23 +55,23 @@ def emit_linebuf_table() -> str:
             lines.extend(entry)
         else:
             entry = [
-                f'    out  _SFR_IO_ADDR(DATA_PORT),{REG[bits[0]]}',  # clk 0  [2c] (1)
-                '    movw ZL,r0',                                    # clk 1       (2)
-                f'    out  _SFR_IO_ADDR(DATA_PORT),{REG[bits[1]]}',  # clk 2  [3c] (3)
-                '    ld   r18,Y+',                                   # clk 3-4     (4)
-                f'    out  _SFR_IO_ADDR(DATA_PORT),{REG[bits[2]]}',  # clk 5  [2c] (5)
-                '    add  ZH,r7',                                    # clk 6       (6)
-                f'    out  _SFR_IO_ADDR(DATA_PORT),{REG[bits[3]]}',  # clk 7  [3c] (7)
-                '    mul  r18,r22',                                  # clk 8-9     (8)
-                f'    out  _SFR_IO_ADDR(DATA_PORT),{REG[bits[4]]}',  # clk 10 [2c] (9)
-                '    dec  r16',                                      # clk 11      (10)
-                f'    out  _SFR_IO_ADDR(DATA_PORT),{REG[bits[5]]}',  # clk 12 [3c] (11)
-                '    brne .+2',                                      # clk 13-14   (12)
-                '    movw ZL,r20',                                   # clk 14      (13)
-                f'    out  _SFR_IO_ADDR(DATA_PORT),{REG[bits[6]]}',  # clk 15 [2c] (14)
-                '    nop',                                           # clk 16      (15)
-                f'    out  _SFR_IO_ADDR(DATA_PORT),{REG[bits[7]]}',  # clk 17 [3c] (16)
-                '    ijmp',                                          # clk 18-19   (17)
+                f'    out  _SFR_IO_ADDR(DATA_PORT),{REG1[bits[0]]}',  # clk 0  [2c] (1)
+                '    movw ZL,r0',                                     # clk 1       (2)
+                f'    out  _SFR_IO_ADDR(DATA_PORT),{REG1[bits[1]]}',  # clk 2  [3c] (3)
+                '    ld   r18,Y+',                                    # clk 3-4     (4)
+                f'    out  _SFR_IO_ADDR(DATA_PORT),{REG1[bits[2]]}',  # clk 5  [2c] (5)
+                '    add  ZH,r7',                                     # clk 6       (6)
+                f'    out  _SFR_IO_ADDR(DATA_PORT),{REG1[bits[3]]}',  # clk 7  [3c] (7)
+                '    mul  r18,r22',                                   # clk 8-9     (8)
+                f'    out  _SFR_IO_ADDR(DATA_PORT),{REG1[bits[4]]}',  # clk 10 [2c] (9)
+                '    dec  r16',                                       # clk 11      (10)
+                f'    out  _SFR_IO_ADDR(DATA_PORT),{REG1[bits[5]]}',  # clk 12 [3c] (11)
+                '    brne .+2',                                       # clk 13-14   (12)
+                '    movw ZL,r20',                                    # clk 14      (13)
+                f'    out  _SFR_IO_ADDR(DATA_PORT),{REG1[bits[6]]}',  # clk 15 [2c] (14)
+                '    nop',                                            # clk 16      (15)
+                f'    out  _SFR_IO_ADDR(DATA_PORT),{REG1[bits[7]]}',  # clk 17 [3c] (16)
+                '    ijmp',                                           # clk 18-19   (17)
             ]
             assert len(entry) == 17
             lines.append(f'ba5h_ltile_{b:02x}:')
@@ -92,25 +92,120 @@ def emit_raw_table() -> str:
     for b in range(256):
         bits = [(b >> (7 - k)) & 1 for k in range(8)]
         entry = [
-            f'    out  _SFR_IO_ADDR(DATA_PORT),{REG[bits[0]]}',  # clk 0  [2c] (1)
-            '    movw ZL,r0',                                    # clk 1       (2)
-            f'    out  _SFR_IO_ADDR(DATA_PORT),{REG[bits[1]]}',  # clk 2  [3c] (3)
-            '    st   Y+,r18',                                   # clk 3-4     (4)
-            f'    out  _SFR_IO_ADDR(DATA_PORT),{REG[bits[2]]}',  # clk 5  [2c] (5)
-            '    add  ZH,r7',                                    # clk 6       (6)
-            f'    out  _SFR_IO_ADDR(DATA_PORT),{REG[bits[3]]}',  # clk 7  [3c] (7)
-            '    ld   r18,X+',                                   # clk 8-9     (8)
-            f'    out  _SFR_IO_ADDR(DATA_PORT),{REG[bits[4]]}',  # clk 10 [2c] (9)
-            '    andi XH,0x07',                                  # clk 11      (10)
-            f'    out  _SFR_IO_ADDR(DATA_PORT),{REG[bits[5]]}',  # clk 12 [3c] (11)
-            '    mul  r18,r22',                                  # clk 13-14   (12)
-            f'    out  _SFR_IO_ADDR(DATA_PORT),{REG[bits[6]]}',  # clk 15 [2c] (13)
-            '    ori  XH,0x08',                                  # clk 16      (14)
-            f'    out  _SFR_IO_ADDR(DATA_PORT),{REG[bits[7]]}',  # clk 17 [3c] (15)
-            '    ijmp',                                          # clk 18-19   (16)
+            f'    out  _SFR_IO_ADDR(DATA_PORT),{REG1[bits[0]]}',  # clk 0  [2c] (1)
+            '    movw ZL,r0',                                     # clk 1       (2)
+            f'    out  _SFR_IO_ADDR(DATA_PORT),{REG1[bits[1]]}',  # clk 2  [3c] (3)
+            '    st   Y+,r18',                                    # clk 3-4     (4)
+            f'    out  _SFR_IO_ADDR(DATA_PORT),{REG1[bits[2]]}',  # clk 5  [2c] (5)
+            '    add  ZH,r7',                                     # clk 6       (6)
+            f'    out  _SFR_IO_ADDR(DATA_PORT),{REG1[bits[3]]}',  # clk 7  [3c] (7)
+            '    ld   r18,X+',                                    # clk 8-9     (8)
+            f'    out  _SFR_IO_ADDR(DATA_PORT),{REG1[bits[4]]}',  # clk 10 [2c] (9)
+            '    andi XH,0x07',                                   # clk 11      (10)
+            f'    out  _SFR_IO_ADDR(DATA_PORT),{REG1[bits[5]]}',  # clk 12 [3c] (11)
+            '    mul  r18,r22',                                   # clk 13-14   (12)
+            f'    out  _SFR_IO_ADDR(DATA_PORT),{REG1[bits[6]]}',  # clk 15 [2c] (13)
+            '    ori  XH,0x08',                                   # clk 16      (14)
+            f'    out  _SFR_IO_ADDR(DATA_PORT),{REG1[bits[7]]}',  # clk 17 [3c] (15)
+            '    ijmp',                                           # clk 18-19   (16)
         ]
         assert len(entry) == 16
         lines.append(f'ba5h_rtile_{b:02x}:')
+        lines.extend(entry)
+    return '\n'.join(lines) + '\n'
+
+
+def emit_linebuf_2bpp_table() -> str:
+    lines = [
+        '/* Auto-generated by tools/gen_ba5h_tables.py — DO NOT EDIT */',
+        '/* 256 x 15 words = 7,680 bytes; exact 20 clocks per 4 pixels (5.0 clocks/px).',
+        ' * Stride r22 = 15. Palette registers: r2=c0, r3=c1, r4=c2, r5=c3.',
+        ' * Solid bytes 0x00, 0x55, 0xAA, 0xFF branch to ba5h_solid2_sd_XX! */',
+        '.balign 512',
+        '.global ba5h_linebuf_2bpp_table',
+        'ba5h_linebuf_2bpp_table:',
+    ]
+    for b in range(256):
+        px = [(b >> 6) & 3, (b >> 4) & 3, (b >> 2) & 3, b & 3]
+        if b in (0x00, 0x55, 0xAA, 0xFF):
+            sfx = f'{b:02x}'
+            reg = REG2[px[0]]
+            entry = [
+                f'    out  _SFR_IO_ADDR(DATA_PORT),{reg}',   # clk 0     (1w)
+                f'    cpi  r18,0x{b:02X}',                   # clk 1     (1w)
+                f'    brne .Lnot2_2bpp_{sfx}',               # clk 2-3   (1w)
+                f'    rjmp ba5h_solid2_sd_{sfx}',            # clk 3-4 -> handler at clk 5 (1w)
+                f'.Lnot2_2bpp_{sfx}:',
+                '    movw ZL,r0',                            # clk 4     (1w)
+                '    add  ZH,r7',                            # clk 5     (1w)
+                '    ld   r18,Y+',                           # clk 6-7   (1w)
+                '    mul  r18,r22',                          # clk 8-9   (1w)
+                '    dec  r16',                              # clk 10    (1w)
+                '    brne .+2',                              # clk 11-12 (1w)
+                '    movw ZL,r20',                           # clk 12    (1w)
+                '    lpm  r19,Z',                            # clk 13-15 (1w; preserves r0!)
+                '    rjmp .',                                # clk 16-17 (1w)
+                '    ijmp',                                  # clk 18-19 -> clk 20 (1w)
+                '    nop',                                   # pad to 15 words (15)
+            ]
+            assert sum(1 for x in entry if not x.endswith(':')) == 15
+            lines.append(f'ba5h_l2tile_{sfx}:')
+            lines.extend(entry)
+        else:
+            entry = [
+                f'    out  _SFR_IO_ADDR(DATA_PORT),{REG2[px[0]]}',  # clk 0     [5c] (1)
+                '    movw ZL,r0',                                   # clk 1          (2)
+                '    add  ZH,r7',                                   # clk 2          (3)
+                '    ld   r18,Y+',                                  # clk 3-4        (4)
+                f'    out  _SFR_IO_ADDR(DATA_PORT),{REG2[px[1]]}',  # clk 5     [5c] (5)
+                '    mul  r18,r22',                                 # clk 6-7        (6)
+                '    rjmp .',                                       # clk 8-9        (7)
+                f'    out  _SFR_IO_ADDR(DATA_PORT),{REG2[px[2]]}',  # clk 10    [5c] (8)
+                '    dec  r16',                                     # clk 11         (9)
+                '    brne .+2',                                     # clk 12-13      (10)
+                '    movw ZL,r20',                                  # clk 13         (11)
+                '    nop',                                          # clk 14         (12)
+                f'    out  _SFR_IO_ADDR(DATA_PORT),{REG2[px[3]]}',  # clk 15    [5c] (13)
+                '    rjmp .',                                       # clk 16-17      (14)
+                '    ijmp',                                         # clk 18-19      (15)
+            ]
+            assert len(entry) == 15
+            lines.append(f'ba5h_l2tile_{b:02x}:')
+            lines.extend(entry)
+    return '\n'.join(lines) + '\n'
+
+
+def emit_raw_2bpp_table() -> str:
+    lines = [
+        '/* Auto-generated by tools/gen_ba5h_tables.py — DO NOT EDIT */',
+        '/* 256 x 14 words = 7,168 bytes; exact 20 clocks per 4 pixels (5.0 clocks/px).',
+        ' * Stride r22 = 14. Palette registers: r2=c0, r3=c1, r4=c2, r5=c3.',
+        ' * Entry: r18 = byte[i+1], r1:r0 = byte[i+1]*14, Y = &linebuf[i+1],',
+        ' * X = hw-wrapped FIFO &byte[i+2] (0x0800..0x0FFF). */',
+        '.balign 512',
+        '.global ba5h_raw_2bpp_table',
+        'ba5h_raw_2bpp_table:',
+    ]
+    for b in range(256):
+        px = [(b >> 6) & 3, (b >> 4) & 3, (b >> 2) & 3, b & 3]
+        entry = [
+            f'    out  _SFR_IO_ADDR(DATA_PORT),{REG2[px[0]]}',  # clk 0     [5c] (1)
+            '    movw ZL,r0',                                   # clk 1          (2)
+            '    add  ZH,r7',                                   # clk 2          (3)
+            '    st   Y+,r18',                                  # clk 3-4        (4)
+            f'    out  _SFR_IO_ADDR(DATA_PORT),{REG2[px[1]]}',  # clk 5     [5c] (5)
+            '    ld   r18,X+',                                  # clk 6-7        (6)
+            '    andi XH,0x07',                                 # clk 8          (7)
+            '    ori  XH,0x08',                                 # clk 9          (8)
+            f'    out  _SFR_IO_ADDR(DATA_PORT),{REG2[px[2]]}',  # clk 10    [5c] (9)
+            '    mul  r18,r22',                                 # clk 11-12      (10)
+            '    rjmp .',                                       # clk 13-14      (11)
+            f'    out  _SFR_IO_ADDR(DATA_PORT),{REG2[px[3]]}',  # clk 15    [5c] (12)
+            '    rjmp .',                                       # clk 16-17      (13)
+            '    ijmp',                                         # clk 18-19      (14)
+        ]
+        assert len(entry) == 14
+        lines.append(f'ba5h_r2tile_{b:02x}:')
         lines.extend(entry)
     return '\n'.join(lines) + '\n'
 
@@ -119,7 +214,9 @@ def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     (OUT_DIR / 'ba5h_linebuf_table.inc').write_text(emit_linebuf_table())
     (OUT_DIR / 'ba5h_raw_table.inc').write_text(emit_raw_table())
-    print('Wrote ba5h_linebuf_table.inc (256x17w = 8704B) and ba5h_raw_table.inc (256x16w = 8192B)')
+    (OUT_DIR / 'ba5h_linebuf_2bpp_table.inc').write_text(emit_linebuf_2bpp_table())
+    (OUT_DIR / 'ba5h_raw_2bpp_table.inc').write_text(emit_raw_2bpp_table())
+    print('Wrote 1bpp tables (8704B + 8192B) and 2bpp tables (7680B + 7168B)')
 
 
 if __name__ == '__main__':

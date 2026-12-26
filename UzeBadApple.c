@@ -15,11 +15,11 @@
 #define SEEK_REPEAT_PERIOD_FIELDS  6u     /* then another 5-s step every ~0.10 s */
 #define MENU_SCRATCH_OFFSET        1024u  /* BUFFERING uses top 252 B; scratch sits at 1024..1535 */
 #define STREAM_DATA_OFFSET         (UZE_DEPENDENCY_BASE + STREAM_HEADER_BYTES)
-#define STREAM_WIDTH               576u
+#define STREAM_WIDTH_1BPP          576u
+#define STREAM_WIDTH_2BPP          288u
 #define STREAM_LINES               224u
 #define STREAM_FULL_HEIGHT         448u
-#define STREAM_CLK_PER_BYTE        20u    /* 20 clocks / 8 px = 2.500 clocks/px */
-#define STREAM_BPP                 1u
+#define STREAM_CLK_PER_BYTE        20u    /* 1bpp: 2.5 c/px; 2bpp: 5.0 c/px */
 #define STREAM_ROW_BYTES           72u
 #define STREAM_AUDIO_SAMPLES       262u
 #define STREAM_AUDIO_RATE          15720u
@@ -299,11 +299,15 @@ static u8 verify_contiguous_file(void){
 
 static u8 validate_stream_header(const u8 *p){
     u32 fields,frames,payload,seekoff;
-    u8 codec;
+    u16 w;
+    u8 bpp,codec;
     if(p[0]!='B'||p[1]!='A'||p[2]!='5'||p[3]!='H') return 0;
+    w=rd16(&p[8]);
+    bpp=p[13];
+    if(!((bpp==1u && w==STREAM_WIDTH_1BPP) || (bpp==2u && w==STREAM_WIDTH_2BPP))) return 0;
     if(rd16(&p[4])!=STREAM_VERSION || rd16(&p[6])!=STREAM_HEADER_BYTES ||
-       rd16(&p[8])!=STREAM_WIDTH || rd16(&p[10])!=STREAM_LINES ||
-       p[12]!=STREAM_CLK_PER_BYTE || p[13]!=STREAM_BPP || p[14]!=STREAM_ROW_BYTES) return 0;
+       rd16(&p[10])!=STREAM_LINES ||
+       p[12]!=STREAM_CLK_PER_BYTE || p[14]!=STREAM_ROW_BYTES) return 0;
     codec=p[15];
     if(codec!=0u && codec!=2u) return 0;
     if(rd16(&p[0x18])!=STREAM_AUDIO_SAMPLES || rd16(&p[0x1a])!=STREAM_AUDIO_RATE ||
@@ -891,6 +895,18 @@ static u8 open_stream_file(u8 media_id){
     stream_audio_codec=hdr[15];
     stream_total_fields=(u16)fields;
     stream_total_frames=(u16)frames;
+    ba5h_video_bpp=hdr[13];
+    if(ba5h_video_bpp==2u){
+        ba5h_palette[0]=hdr[0x3c];
+        ba5h_palette[1]=hdr[0x3d];
+        ba5h_palette[2]=hdr[0x3e];
+        ba5h_palette[3]=hdr[0x3f];
+    }else{
+        ba5h_palette[0]=0x00u;
+        ba5h_palette[1]=0x00u;
+        ba5h_palette[2]=0x00u;
+        ba5h_palette[3]=0xffu;
+    }
     if(fs.fsize < base + stream_seek_offset + (u32)stream_total_frames*4UL) return 0;
     return 1;
 }

@@ -26,12 +26,13 @@ def cyc_span_copy(length: int) -> int:
     return 88 + 4 * length
 
 
-def count_active_sd(lb: bytearray) -> int:
+def count_active_sd(lb: bytearray, bpp: int = 1) -> int:
+    solid = (0x00, 0x55, 0xAA, 0xFF) if bpp == 2 else (0x00, 0xFF)
     slots = 0
     i = 0
     while i < ROW_B:
         v = lb[i]
-        if v != 0x00 and v != 0xFF:
+        if v not in solid:
             i += 1
             continue
         j = i + 1
@@ -59,7 +60,9 @@ def verify(path: Path, fifo_cap: int, fifo_target: int, vblank_slots: int) -> No
     full_h = struct.unpack_from('<H', data, 0x38)[0]
 
     assert ver == 1 and hdr_sz == 1024, (ver, hdr_sz)
-    assert (w, h, full_h, clk_per_byte, bpp, row_b) == (576, 224, 448, 20, 1, 72)
+    assert (bpp, w) in ((1, 576), (2, 288)), (bpp, w)
+    assert (h, full_h, clk_per_byte, row_b) == (224, 448, 20, 72)
+    pal = tuple(data[0x3c:0x40])
     assert (aud_samp, aud_rate, data_off) == (262, 15720, 1024)
     assert aud_codec in (0, 2)
     assert aud_bytes == (152 if aud_codec == 2 else 262)
@@ -130,7 +133,7 @@ def verify(path: Path, fifo_cap: int, fifo_target: int, vblank_slots: int) -> No
                 cnt = op + 1
                 if y + cnt > H:
                     raise SystemExit(f'REPEAT overflow field {f} line {y} cnt={cnt}')
-                act = count_active_sd(lb)
+                act = count_active_sd(lb, bpp)
                 for _ in range(cnt):
                     svc(2 + act)
                 y += cnt
@@ -140,6 +143,20 @@ def verify(path: Path, fifo_cap: int, fifo_target: int, vblank_slots: int) -> No
                 cnt = (op & 0x1F) + 1
                 if y + cnt > H:
                     raise SystemExit(f'SOLID overflow field {f} line {y} cnt={cnt}')
+                lb[:] = bytes([shade]) * ROW_B
+                for _ in range(cnt):
+                    svc(2 + 36)
+                y += cnt
+                prev_raw = False
+            elif op in (0xF9, 0xFA):
+                if bpp != 2:
+                    raise SystemExit(f'2bpp solid opcode 0x{op:02x} in 1bpp stream field {f} line {y}')
+                cnt = data[pos] + 1
+                pos += 1
+                consume(1)
+                if y + cnt > H:
+                    raise SystemExit(f'SOLID2 overflow field {f} line {y} cnt={cnt}')
+                shade = 0x55 if op == 0xF9 else 0xAA
                 lb[:] = bytes([shade]) * ROW_B
                 for _ in range(cnt):
                     svc(2 + 36)
@@ -188,7 +205,7 @@ def verify(path: Path, fifo_cap: int, fifo_target: int, vblank_slots: int) -> No
                 else:
                     raise SystemExit(f'Unknown opcode 0x{op:02x} field {f} line {y}')
                 hb_sd = 1 if (cyc <= 40 and not prev_raw) else 0
-                svc(hb_sd + count_active_sd(lb))
+                svc(hb_sd + count_active_sd(lb, bpp))
                 y += 1
                 prev_raw = False
             elif op >= 0xA0:
@@ -200,7 +217,7 @@ def verify(path: Path, fifo_cap: int, fifo_target: int, vblank_slots: int) -> No
                 consume(1)
                 lb[pidx] = val
                 hb_sd = 1 if not prev_raw else 0
-                svc(hb_sd + count_active_sd(lb))
+                svc(hb_sd + count_active_sd(lb, bpp))
                 y += 1
                 prev_raw = False
             else:
@@ -242,7 +259,7 @@ def verify(path: Path, fifo_cap: int, fifo_target: int, vblank_slots: int) -> No
                 if cyc > max_ops:
                     raise SystemExit(f'HBlank cycle budget exceeded field {f} line {y}: {cyc} > {max_ops}')
                 hb_sd = 1 if (cyc <= 40 and not prev_raw) else 0
-                svc(hb_sd + count_active_sd(lb))
+                svc(hb_sd + count_active_sd(lb, bpp))
                 y += 1
                 prev_raw = False
 
@@ -258,7 +275,8 @@ def verify(path: Path, fifo_cap: int, fifo_target: int, vblank_slots: int) -> No
         raise SystemExit(f'max_field mismatch: {max_field_obs} vs {max_fld}')
 
     codec_name = 'BRR4' if aud_codec == 2 else 'PCM8'
-    print(f'PASS BA5H 576x448i 1bpp+{codec_name}: {fields} fields ({fields/60:.1f}s), '
+    pal_str = f' pal={",".join(f"{c:02X}" for c in pal)}' if bpp == 2 else ''
+    print(f'PASS BA5H {w}x448i {bpp}bpp+{codec_name}{pal_str}: {fields} fields ({fields/60:.1f}s), '
           f'{len(data)/1e6:.2f} MB, avg {payload_sz/fields:.1f} B/f, max_field {max_field_obs}, '
           f'raw72 {raw72_cnt}, FIFO_min {min_occ}/{fifo_cap} (wait={tsaf_wait})')
 

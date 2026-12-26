@@ -1,9 +1,11 @@
 BA5H v1 (576x448i 1bpp + SNES BRR4) — Current Production State
 
 Video:
-  - 576x448i true 525i interlace (T253/T254 alternating fields, 224 active lines/field)
-  - 1bpp monochrome (0x00 Black / 0xFF White), exact 20 clocks per 8 pixels (2.500 clocks/px, 2,3,2,3 cadence)
-  - Zero-byte automatic solid-span SD pumping + wrap-safe SPARSE_BATCH / FAST_SPAN_COPY / RAW_72
+  - Dual-mode per-.BA5 renderer:
+      * 576x448i 1bpp monochrome (20 clocks/byte = 2.500 clocks/px, exact 2,3,2,3 cadence)
+      * 288x448i 2bpp 4-color (20 clocks/byte = exact 5.000 clocks/px, per-video 4-byte BBGGGRRR palette)
+  - True 525i interlace (T253/T254 alternating fields, 224 active lines/field)
+  - Zero-byte automatic solid-span SD pumping (0x00/0xFF in 1bpp; 0x00/0x55/0xAA/0xFF in 2bpp) + wrap-safe SPARSE_BATCH / FAST_SPAN_COPY / RAW_72
   - Exact 0-cycle NTSC HSync (cbi=47, sbi=183, x=0 out=347, x=576 black=1787)
   - 144x112 1bpp square-pixel menu (up to 9 titles visible without scrolling, up to 16 total)
 

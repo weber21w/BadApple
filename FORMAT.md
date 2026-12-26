@@ -1,6 +1,6 @@
-# BA5H v1 Stream & Container Format (`576×448i` 1bpp + SNES BRR4)
+# BA5H v1 Stream & Container Format (`576×448i` 1bpp / `288×448i` 2bpp + SNES BRR4)
 
-`BA5H` v1 stores paired-field `576×448i` 1bpp monochrome video (`224` active scanlines/field, `72` bytes/row) together with field-aligned SNES BRR4 audio (`152` bytes/field = `262` samples at `15,720 Hz`) and a trailing paired-frame seek index.
+`BA5H` v1 stores paired-field interlaced video (`224` active scanlines/field, `72` bytes/row) in either `576×448i` 1bpp monochrome or `288×448i` 2bpp 4-color mode together with field-aligned SNES BRR4 audio (`152` bytes/field = `262` samples at `15,720 Hz`) and a trailing paired-frame seek index.
 
 Streams live either:
 - Standalone as `<NAME>.BA5` starting at file offset `0`, or
@@ -13,10 +13,10 @@ All multi-byte fields are little-endian. The payload begins at `base + 1024` (al
 - `0x00`: ASCII `BA5H`
 - `0x04`: `uint16` version = `1`
 - `0x06`: `uint16` header bytes = `1024`
-- `0x08`: `uint16` active width = `576`
+- `0x08`: `uint16` active width = `576` (`1bpp`) or `288` (`2bpp`)
 - `0x0a`: `uint16` active rows/field = `224`
-- `0x0c`: `uint8` clocks per 8-pixel byte = `20` (`2.500` clocks/px, exact `2,3,2,3` cadence)
-- `0x0d`: `uint8` bits per pixel = `1`
+- `0x0c`: `uint8` clocks per byte = `20` (`1bpp`: `2.500` clocks/px `2,3,2,3`; `2bpp`: exact `5.000` clocks/px)
+- `0x0d`: `uint8` bits per pixel = `1` or `2`
 - `0x0e`: `uint8` row bytes = `72`
 - `0x0f`: `uint8` audio codec (`2` = SNES BRR4, `0` = raw 8-bit unsigned PCM)
 - `0x10`: `uint32` paired 30-Hz image count (`frames`)
@@ -32,6 +32,7 @@ All multi-byte fields are little-endian. The payload begins at `base + 1024` (al
 - `0x38`: `uint16` full interlaced height = `448`
 - `0x3a`: `uint8` interlace flag = `1`
 - `0x3b`: `uint8` first field parity = `0` (even)
+- `0x3c..0x3f`: `uint8[4]` Uzebox `BBGGGRRR` palette (used in `2bpp` mode, default `0x00, 0x52, 0xAD, 0xFF`; `1bpp` uses `0x00`/`0xFF`)
 - `0x70`: ASCII `SEEK`
 - `0x74`: `uint32` seek-table offset relative to `base` (`1024 + payload_bytes`)
 - `0x78`: `uint32` seek-table entry count (`== frames == (fields + 1) / 2`)
@@ -58,10 +59,12 @@ Each field starts with its own self-contained audio block followed by `224` acti
    - `0xA0..0xE7`: `FAST_SINGLE_SET` (`pos = op - 0xA0`, `1` value byte = `2` bytes total)
    - `0xE8..0xF7`: `SPARSE_BATCH` (`N = op - 0xE6` = `2..17` `(pos, val)` pairs, unrolled 6 cycles/pair)
    - `0xF8`: `FAST_SPAN_COPY` (`len`, `pos`, `len` raw bytes, unrolled 4 cycles/byte)
+   - `0xF9`: `SOLID_COLOR1_LINES` (`2bpp` only: next byte `cnt - 1` = `1..64` solid `0x55` / `pal[1]` lines; pumps 36 active SD slots/line)
+   - `0xFA`: `SOLID_COLOR2_LINES` (`2bpp` only: next byte `cnt - 1` = `1..64` solid `0xAA` / `pal[2]` lines; pumps 36 active SD slots/line)
 
 ## Zero-Byte Active-Video SD Pumping
 
-Whenever `ba5h_linebuf` contains `k >= 4` consecutive identical solid bytes (`0x00` or `0xFF`), the Flash code-tile renderer automatically branches into `ba5h_solid_sd_00` / `ba5h_solid_sd_ff` and pumps `1 + (k - 4) / 2` raw SD SPI bytes during active video with zero marker bytes in the stream.
+Whenever `ba5h_linebuf` contains `k >= 4` consecutive identical solid bytes (`0x00`/`0xFF` in `1bpp`; `0x00`/`0x55`/`0xAA`/`0xFF` in `2bpp`), the Flash code-tile renderer automatically branches into its adjacent solid-span SD handler and pumps `1 + (k - 4) / 2` raw SD SPI bytes during active video with zero marker bytes in the stream.
 
 ## Seek Table & Multi-Stream Bundling
 

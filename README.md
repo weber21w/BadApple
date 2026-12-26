@@ -1,8 +1,11 @@
-# UzeBadApple — BA5H 576×448i 1bpp + SNES BRR4 Video Player for Uzebox
+# UzeBadApple — BA5H Dual-Mode (`576×448i` 1bpp & `288×448i` 4-Color) + SNES BRR4 Video Player for Uzebox
 
 A full-motion interlaced video player for the stock ATmega644 **Uzebox** (no SPI RAM required) streaming directly from SD card over raw `CMD18`:
 
-- **Video**: **576×448i** true 525i interlaced 1bpp monochrome (`224` active scanlines/field, alternating `T253`/`T254` fields at `59.94 Hz`), exact `2.500` clocks/pixel (`20` clocks/byte, alternating `2,3,2,3` cadence across `1,440` active clocks) with 0-cycle jitter-compensated NTSC HSync.
+- **Dual Video Modes** (selected automatically per `.BA5` file from the same `BADAPPLE.uze` player):
+  - **`576×448i` 1bpp monochrome**: `2.500` clocks/pixel (`20` clocks/byte, exact `2,3,2,3` cadence across `1,440` active clocks), unlimited pixel transitions/line — ideal for crisp black-and-white silhouettes and outlined subtitles.
+  - **`288×448i` 2bpp 4-color**: exact `5.000` clocks/pixel (`20` clocks/byte, `4` pixels/byte) with a per-video 4-color Uzebox `BBGGGRRR` palette in the header (default neutral grayscale `00,52,AD,FF`, or any 4 custom colors) and automatic active-video SD pumping on all 4 solid colors (`0x00`, `0x55`, `0xAA`, `0xFF`).
+  - Both modes run true 525i interlace (`224` active scanlines/field, alternating `T253`/`T254` fields at `59.94 Hz`) with 0-cycle jitter-compensated NTSC HSync.
 - **Audio**: **15,720 Hz authentic SNES BRR4** (4-bit ADPCM with 4 adaptive 2nd-order IIR filters, `152 B/field` = `262` samples/field), decoded in AVR assembly (`ba5h_decode_brr4_asm`) during VBlank into a `524 B` double-buffered PWM ring.
 - **Transport**: Direct SD `CMD18` into a hardware-aligned `2,048 B` FIFO (`0x0800..0x0FFF`, 2-cycle wrap), zero-byte active-video solid-span SD pumping, wrap-safe `SPARSE_BATCH` / `FAST_SPAN_COPY` / `RAW_72`, verified starvation-free at `sd-token-wait=64`.
 - **UI & Media Packaging**:
@@ -46,6 +49,7 @@ python3 tools/encode_source_to_ba5h.py input.mp4 MYVIDEO.BA5 \
 ```
 
 Optional flags:
+- `--bpp 2 --palette 00,52,AD,FF` — encode as `288×448i` 4-color (`2bpp`) with a custom 4-byte Uzebox `BBGGGRRR` hex palette (default neutral grayscale `00,52,AD,FF`; optional `--dither bayer --dither-strength 18` for ordered dithering).
 - `--subtitles subs.srt --subtitle-style outline --subtitle-size 26 --subtitle-stroke 4` — crisp white text with thick black outline directly over video (`--subtitle-style band` for a solid black bottom band, `--subtitle-style split-outline` for top/bottom bilingual lines).
 - `--prefilter "gblur=sigma=6.25:sigmaV=2.5"` — isotropic pre-blur for noisy/live-action sources (with `--deadband 8`).
 - `--duration SECONDS` — trim source length.

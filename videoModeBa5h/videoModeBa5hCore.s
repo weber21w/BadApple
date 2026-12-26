@@ -71,6 +71,8 @@
 .global rle3_fields_left
 .global rle3_stream_idle
 .global ba5h_linebuf
+.global ba5h_video_bpp
+.global ba5h_palette
 .extern rle3_stream_error
 
 .extern mix_buf
@@ -106,6 +108,12 @@ rle3_fields_left:       .space 2
 rle3_stream_idle:       .space 1
 ba5h_line_mode:         .space 1   /* 0=linebuf, 1=solid, 2=raw72 */
 ba5h_saved_raw_rd:      .space 2   /* next FIFO read ptr after RAW_72 */
+ba5h_video_bpp:         .space 1   /* 1=576x448i 1bpp, 2=288x448i 2bpp */
+ba5h_palette:           .space 4   /* RGB332 palette loaded into r2..r5 */
+ba5h_lb_stride:         .space 1   /* 17 (1bpp) or 15 (2bpp) */
+ba5h_lb_tbl_hi:         .space 1   /* hi8(pm(linebuf table)) */
+ba5h_raw_stride:        .space 1   /* 16 (1bpp) or 14 (2bpp) */
+ba5h_raw_tbl_hi:        .space 1   /* hi8(pm(raw table)) */
 
 .section .text
 
@@ -300,6 +308,7 @@ ba5h_raw72_line_end:
     pop  r0
     pop  r0
     clr  r1
+    out  _SFR_IO_ADDR(DATA_PORT),r1   /* guarantees 0x00 HBlank even if pal[0]!=0 */
     inc  r6
     breq .Lba5h_raw72_last
     sts  _SFR_MEM_ADDR(OCR1BH),r1     /* hi8(BA5H_OCR1B_CBI) == 0 */
@@ -358,10 +367,28 @@ sub_video_mode_rle1:
     dec  r16
     brne .Lba5h_clr_lb
 
-    /* Load 1bpp monochrome palette registers + constant registers */
-    clr  r2                           /* 0x00 Black */
-    ser  r17                          /* 0xFF SPI dummy + White */
-    mov  r5,r17                       /* 0xFF White */
+    /* Load palette registers r2..r5 + precompute field table strides/bases */
+    lds  r2,ba5h_palette+0
+    lds  r3,ba5h_palette+1
+    lds  r4,ba5h_palette+2
+    lds  r5,ba5h_palette+3
+    ser  r17                          /* 0xFF SPI dummy + packed solid color 3 */
+    ldi  r16,17
+    ldi  r18,hi8(pm(ba5h_linebuf_table))
+    ldi  r19,16
+    ldi  r22,hi8(pm(ba5h_raw_table))
+    lds  r24,ba5h_video_bpp
+    cpi  r24,2
+    brne .Lba5h_mode_1bpp
+    ldi  r16,15
+    ldi  r18,hi8(pm(ba5h_linebuf_2bpp_table))
+    ldi  r19,14
+    ldi  r22,hi8(pm(ba5h_raw_2bpp_table))
+.Lba5h_mode_1bpp:
+    sts  ba5h_lb_stride,r16
+    sts  ba5h_lb_tbl_hi,r18
+    sts  ba5h_raw_stride,r19
+    sts  ba5h_raw_tbl_hi,r22
     ldi  r20,lo8(pm(ba5h_line_end_tile))
     ldi  r21,hi8(pm(ba5h_line_end_tile))
 
@@ -461,18 +488,19 @@ ba5h_hblank_after_arm:
     rjmp ba5h_decode_done_swap
 
 .Lba5h_not_rep:
-    /* 0x40..0x5F: SOLID_BLACK_LINES (1..32); 0x60..0x7F: SOLID_WHITE_LINES (1..32) */
+    /* 0x40..0x5F: SOLID color 0 (1..32); 0x60..0x7F: SOLID color 3 (1..32) */
     cpi  r18,0x80
     brsh .Lba5h_not_solid
     mov  r16,r18
     andi r16,0x1F
     mov  r9,r16                       /* remaining solid lines after this one */
-    clr  r10
+    mov  r10,r2                       /* color 0 = pal[0] (0x00 in 1bpp) */
+    clr  r11                          /* packed byte = 0x00 */
     cpi  r18,0x60
     brlo .Lba5h_sol_blk
-    mov  r10,r5                       /* White = 0xFF */
+    mov  r10,r5                       /* color 3 = pal[3] (0xFF in 1bpp) */
+    mov  r11,r17                      /* packed byte = 0xFF */
 .Lba5h_sol_blk:
-    mov  r11,r10                      /* packed 1bpp byte = 0x00 or 0xFF */
     ldi  r16,1
     mov  r14,r16                      /* request linebuf fill during solid active */
     sts  ba5h_line_mode,r16           /* mode 1 = solid */
@@ -489,13 +517,30 @@ ba5h_hblank_after_arm:
     brlo .Lba5h_patch_line
 
     /* 0xE8..0xF7: SPARSE_BATCH (N = cmd - 0xE6 = 2..17 disjoint (pos,val) pairs)
-     * 0xF8:       FAST_SPAN_COPY (len = 2..20, pos, len raw bytes) */
+     * 0xF8:       FAST_SPAN_COPY (len = 2..24, pos, len raw bytes)
+     * 0xF9/0xFA:  SOLID_COLOR1/2_LINES (2bpp: next byte = cnt-1, 0x55/0xAA) */
     cpi  r18,0xE8
     brlo .Lba5h_fast_single
     cpi  r18,0xF8
-    brne .+2
+    brlo .Lba5h_go_spb
+    brne .Lba5h_go_sol12
     rjmp ba5h_fast_span_copy
+.Lba5h_go_spb:
     rjmp ba5h_sparse_batch
+.Lba5h_go_sol12:
+    BA5H_FIFO_POP_X r9
+    mov  r10,r3
+    ldi  r16,0x55
+    cpi  r18,0xF9
+    breq .Lba5h_sol12_set
+    mov  r10,r4
+    ldi  r16,0xAA
+.Lba5h_sol12_set:
+    mov  r11,r16
+    ldi  r16,1
+    mov  r14,r16
+    sts  ba5h_line_mode,r16
+    rjmp ba5h_decode_done_swap
 
 .Lba5h_fast_single:
     /* 0xA0..0xE7: FAST_SINGLE_SET (pos = cmd - 0xA0, val = next byte) */
@@ -846,42 +891,40 @@ ba5h_wait_x0:
     rjmp ba5h_render_raw72_line       /* 2c -> 303 */
 
 /* ---- Mode 0: Render ba5h_linebuf[0..71] via 20-clock code-tile table ----
- * Entered at TCNT1 = 328. Setup = 18 clocks + 1 clock pad = 19 -> OUT at EXACT 347! */
+ * Entered at TCNT1 = 328. Exact 19 clocks setup (1bpp OR 2bpp) -> OUT at EXACT 347! */
 ba5h_render_linebuf:
-    nop                               /* 1 clock pad */
     ldi  YL,lo8(ba5h_linebuf)         /* 1 */
     ldi  YH,hi8(ba5h_linebuf)         /* 1 */
-    ldi  r22,17                       /* 1 (stride = 17 words) */
-    ldi  r16,hi8(pm(ba5h_linebuf_table)) /* 1 */
-    mov  r7,r16                       /* 1 */
+    lds  r22,ba5h_lb_stride           /* 2 (17 for 1bpp, 15 for 2bpp) */
+    lds  r7,ba5h_lb_tbl_hi            /* 2 (hi8(pm(linebuf table))) */
     ld   r18,Y+                       /* 2 (byte 0) */
     mul  r18,r22                      /* 2 */
     movw ZL,r0                        /* 1 */
     add  ZH,r7                        /* 1 (Z = tile[byte 0]) */
     ld   r18,Y+                       /* 2 (byte 1) */
-    mul  r18,r22                      /* 2 (r1:r0 = byte 1 * 17) */
+    mul  r18,r22                      /* 2 (r1:r0 = byte 1 * stride) */
     ldi  r16,BA5H_ROW_BYTES           /* 1 (72 tiles) */
     ijmp                              /* 2 -> tile 0 OUT starts at EXACT TCNT1=347! */
 
 /* Exit target (r21:r20) reached at EXACT x=576 (TCNT1 = 1787) when r16 hits 0! */
 ba5h_line_end_tile:
-    out  _SFR_IO_ADDR(DATA_PORT),r2   /* EXACT x=576 black! */
+    out  _SFR_IO_ADDR(DATA_PORT),r2   /* EXACT x=576 (black when pal[0]==0) */
     clr  r1
+    out  _SFR_IO_ADDR(DATA_PORT),r1   /* guarantees 0x00 HBlank even if pal[0]!=0 */
     rjmp ba5h_after_active_line
 
-/* ---- Mode 2: Render RAW_72 directly from hardware-wrapped FIFO via ba5h_raw_table ----
- * Entered at TCNT1 = 303. Setup = 39 clocks + 5 clocks pad = 44 -> OUT at EXACT 347! */
+/* ---- Mode 2: Render RAW_72 directly from hardware-wrapped FIFO ----
+ * Entered at TCNT1 = 303. Exact 44 clocks setup (1bpp OR 2bpp) -> OUT at EXACT 347! */
 ba5h_render_raw72_line:
-    lpm                               /* 3 clocks pad */
-    rjmp .                            /* 2 clocks pad (5 total) */
+    rjmp .                            /* 2 clocks pad */
+    rjmp .                            /* 2 clocks pad (4 total) */
     movw r18,XL                       /* 1 (swap SD write ptr <-> FIFO read ptr) */
     movw XL,r12                       /* 1 */
     movw r12,r18                      /* 1 */
     ldi  YL,lo8(ba5h_linebuf)         /* 1 */
     ldi  YH,hi8(ba5h_linebuf)         /* 1 */
-    ldi  r22,16                       /* 1 (stride = 16 words) */
-    ldi  r16,hi8(pm(ba5h_raw_table))  /* 1 */
-    mov  r7,r16                       /* 1 */
+    lds  r22,ba5h_raw_stride          /* 2 (16 for 1bpp, 14 for 2bpp) */
+    lds  r7,ba5h_raw_tbl_hi           /* 2 (hi8(pm(raw table))) */
     ld   r18,X+                       /* 2 (byte 0) */
     andi XH,0x07                      /* 1 (hardware wrap 0x0800..0x0FFF) */
     ori  XH,0x08                      /* 1 */
@@ -989,7 +1032,7 @@ ba5h_render_solid_line:
     rjmp .
     lpm
     lpm
-    out  _SFR_IO_ADDR(DATA_PORT),r2   /* EXACT x=576 black at TCNT1=1787! */
+    out  _SFR_IO_ADDR(DATA_PORT),r1   /* EXACT x=576 black (r1==0) at TCNT1=1787! */
     rjmp ba5h_after_active_line
 
 /* -------------------------------------------------------------------------
@@ -1850,7 +1893,13 @@ InitializeVideoMode:
     sts rle3_fields_left+1,r24
     sts rle3_stream_idle,r24
     sts rle3_stream_error,r24
+    sts ba5h_palette+0,r24
+    sts ba5h_palette+1,r24
+    sts ba5h_palette+2,r24
+    ldi r24,0xFF
+    sts ba5h_palette+3,r24
     ldi r24,1
+    sts ba5h_video_bpp,r24
     sts render_start,r24
     ret
 
@@ -1860,24 +1909,24 @@ InitializeVideoMode:
  * ba5h_solid_sd_00 sits right before ba5h_ltile_00; ba5h_solid_sd_ff sits
  * right after ba5h_ltile_ff (both rjmp targets within < 80 words!).
  * ========================================================================= */
-.macro BA5H_SOLID_HANDLER suffix, byteval
+.macro BA5H_SOLID_HANDLER pfx, suffix, byteval, stride
 /* Entered at EXACT clk 5 when byte[i] == byteval AND byte[i+1] == byteval.
- * r1:r0 = byteval * 17, Y = &linebuf[i+2], r16 = tiles remaining (incl i). */
-ba5h_solid_sd_\suffix:
+ * r1:r0 = byteval * stride, Y = &linebuf[i+2], r16 = tiles remaining (incl i). */
+\pfx\()_\suffix:
     cpi  r16,4                        /* clk 5 (1) */
-    brlo .Lshort_\suffix              /* clk 6 (2->8; 1->7) */
+    brlo .Lshort_\pfx\()_\suffix      /* clk 6 (2->8; 1->7) */
 
     ld   r18,Y+                       /* clk 7..8  (2) byte[i+2] */
     ld   r19,Y+                       /* clk 9..10 (2) byte[i+3] */
     cpi  r18,\byteval                 /* clk 11 (1) */
-    brne .Lfail2_\suffix              /* clk 12 (2->14; 1->13) */
+    brne .Lfail2_\pfx\()_\suffix      /* clk 12 (2->14; 1->13) */
     cpi  r19,\byteval                 /* clk 13 (1) */
-    brne .Lfail3_\suffix              /* clk 14 (2->16; 1->15) */
+    brne .Lfail3_\pfx\()_\suffix      /* clk 14 (2->16; 1->15) */
 
     /* 4+ consecutive identical solid bytes committed (clk 0..79 = 80 clocks!) */
     subi r16,4                        /* clk 15 (1) remaining after i+3 */
     cpi  r25,RLE3_FIFO_TARGET_HI      /* clk 16 (1) */
-    brsh .Lfull4_\suffix              /* clk 17 (2->19; 1->18) */
+    brsh .Lfull4_\pfx\()_\suffix      /* clk 17 (2->19; 1->18) */
 
     /* Launch SD byte 0 at clk 18! Ready at 18+17 = clk 35, read at clk 36! */
     out  _SFR_IO_ADDR(SPDR),r17       /* clk 18 (1) */
@@ -1887,26 +1936,26 @@ ba5h_solid_sd_\suffix:
 
     /* Exact 10-clock decision (clk 26..35 -> lands at EXACT clk 36!) */
     cpi  r16,2                        /* clk 26 (1) */
-    brlo .Liend1_\suffix              /* clk 27 (2->29; 1->28) */
+    brlo .Liend1_\pfx\()_\suffix      /* clk 27 (2->29; 1->28) */
     cpi  r18,\byteval                 /* clk 28 (1) */
-    brne .Liend2_\suffix              /* clk 29 (2->31; 1->30) */
+    brne .Liend2_\pfx\()_\suffix      /* clk 29 (2->31; 1->30) */
     cpi  r19,\byteval                 /* clk 30 (1) */
-    brne .Liend3_\suffix              /* clk 31 (2->33; 1->32) */
+    brne .Liend3_\pfx\()_\suffix      /* clk 31 (2->33; 1->32) */
     rjmp .                            /* clk 32..33 (2) */
-    rjmp .Lsd_loop_\suffix            /* clk 34..35 (2) -> EXACT clk 36! */
-.Liend1_\suffix:
+    rjmp .Lsd_loop_\pfx\()_\suffix    /* clk 34..35 (2) -> EXACT clk 36! */
+.Liend1_\pfx\()_\suffix:
     lpm                               /* clk 29..31 (3) */
     rjmp .                            /* clk 32..33 (2) */
-    rjmp .Lsd_last_\suffix            /* clk 34..35 (2) -> EXACT clk 36! */
-.Liend2_\suffix:
+    rjmp .Lsd_last_\pfx\()_\suffix    /* clk 34..35 (2) -> EXACT clk 36! */
+.Liend2_\pfx\()_\suffix:
     lpm                               /* clk 31..33 (3) */
-    rjmp .Lsd_last_\suffix            /* clk 34..35 (2) -> EXACT clk 36! */
-.Liend3_\suffix:
+    rjmp .Lsd_last_\pfx\()_\suffix    /* clk 34..35 (2) -> EXACT clk 36! */
+.Liend3_\pfx\()_\suffix:
     nop                               /* clk 33 (1) */
-    rjmp .Lsd_last_\suffix            /* clk 34..35 (2) -> EXACT clk 36! */
+    rjmp .Lsd_last_\pfx\()_\suffix    /* clk 34..35 (2) -> EXACT clk 36! */
 
 /* Short exit (r16 = 1..3; entered at EXACT clk 8 -> exits at EXACT clk 20!) */
-.Lshort_\suffix:
+.Lshort_\pfx\()_\suffix:
     movw ZL,r0                        /* clk 8  (1) */
     add  ZH,r7                        /* clk 9  (1) */
     ld   r18,Y+                       /* clk 10..11 (2) */
@@ -1918,7 +1967,7 @@ ba5h_solid_sd_\suffix:
     ijmp                              /* clk 18..19 (2) -> EXACT clk 20! */
 
 /* Only 2 identical solid bytes (clk 0..39 = 40 clocks; entered at clk 14) */
-.Lfail2_\suffix:
+.Lfail2_\pfx\()_\suffix:
     subi r16,2                        /* clk 14 (1) */
     mul  r18,r22                      /* clk 15..16 (2) */
     movw ZL,r0                        /* clk 17 (1) */
@@ -1932,7 +1981,7 @@ ba5h_solid_sd_\suffix:
     ijmp                              /* clk 38..39 (2) -> EXACT clk 40! */
 
 /* Only 3 identical solid bytes (clk 0..59 = 60 clocks; entered at clk 16) */
-.Lfail3_\suffix:
+.Lfail3_\pfx\()_\suffix:
     subi r16,3                        /* clk 16 (1) */
     mul  r19,r22                      /* clk 17..18 (2) */
     movw ZL,r0                        /* clk 19 (1) */
@@ -1945,9 +1994,9 @@ ba5h_solid_sd_\suffix:
     ijmp                              /* clk 58..59 (2) -> EXACT clk 60! */
 
 /* 4 identical solid bytes, FIFO already full (clk 0..79 = 80 clocks; entered at clk 19) */
-.Lfull4_\suffix:
+.Lfull4_\pfx\()_\suffix:
     tst  r16                          /* clk 19 (1) */
-    breq .Lfull4_eol_\suffix          /* clk 20 (2->22; 1->21) */
+    breq .Lfull4_eol_\pfx\()_\suffix  /* clk 20 (2->22; 1->21) */
     ld   r18,Y+                       /* clk 21..22 (2) */
     mul  r18,r22                      /* clk 23..24 (2) */
     movw ZL,r0                        /* clk 25 (1) */
@@ -1959,7 +2008,7 @@ ba5h_solid_sd_\suffix:
     .endr
     rjmp .                            /* clk 76..77 (2) */
     ijmp                              /* clk 78..79 (2) -> EXACT clk 80! */
-.Lfull4_eol_\suffix:
+.Lfull4_eol_\pfx\()_\suffix:
     movw ZL,r20                       /* clk 22 (1) */
     .rept 18
         lpm  r19,Z                    /* clk 23..76 (54; preserves r0!) */
@@ -1968,7 +2017,7 @@ ba5h_solid_sd_\suffix:
     ijmp                              /* clk 78..79 (2) -> EXACT clk 80! */
 
 /* Pipelined 40-clock (+2 solid tiles) loop: entered at EXACT clk 36 + 40*k */
-.Lsd_loop_\suffix:
+.Lsd_loop_\pfx\()_\suffix:
     in   r22,_SFR_IO_ADDR(SPSR)       /* clk 36 (1) */
     in   r22,_SFR_IO_ADDR(SPDR)       /* clk 37 (1) */
     out  _SFR_IO_ADDR(SPDR),r17       /* clk 38 (1) next byte ready at 55, read at 76! */
@@ -1982,32 +2031,32 @@ ba5h_solid_sd_\suffix:
     rjmp .                            /* clk 64..65 (2) */
     /* Exact 10-clock decision (clk 66..75 -> EXACT clk 76 = 36 + 40!) */
     cpi  r16,2                        /* clk 66 (1) */
-    brlo .Llend1_\suffix              /* clk 67 (2->69; 1->68) */
+    brlo .Llend1_\pfx\()_\suffix      /* clk 67 (2->69; 1->68) */
     cpi  r18,\byteval                 /* clk 68 (1) */
-    brne .Llend2_\suffix              /* clk 69 (2->71; 1->70) */
+    brne .Llend2_\pfx\()_\suffix      /* clk 69 (2->71; 1->70) */
     cpi  r19,\byteval                 /* clk 70 (1) */
-    brne .Llend3_\suffix              /* clk 71 (2->73; 1->72) */
+    brne .Llend3_\pfx\()_\suffix      /* clk 71 (2->73; 1->72) */
     rjmp .                            /* clk 72..73 (2) */
-    rjmp .Lsd_loop_\suffix            /* clk 74..75 (2) -> EXACT clk 76! */
-.Llend1_\suffix:
+    rjmp .Lsd_loop_\pfx\()_\suffix    /* clk 74..75 (2) -> EXACT clk 76! */
+.Llend1_\pfx\()_\suffix:
     lpm                               /* clk 69..71 (3) */
     rjmp .                            /* clk 72..73 (2) */
-    rjmp .Lsd_last_\suffix            /* clk 74..75 (2) -> EXACT clk 76! */
-.Llend2_\suffix:
+    rjmp .Lsd_last_\pfx\()_\suffix    /* clk 74..75 (2) -> EXACT clk 76! */
+.Llend2_\pfx\()_\suffix:
     lpm                               /* clk 71..73 (3) */
-    rjmp .Lsd_last_\suffix            /* clk 74..75 (2) -> EXACT clk 76! */
-.Llend3_\suffix:
+    rjmp .Lsd_last_\pfx\()_\suffix    /* clk 74..75 (2) -> EXACT clk 76! */
+.Llend3_\pfx\()_\suffix:
     nop                               /* clk 73 (1) */
-    rjmp .Lsd_last_\suffix            /* clk 74..75 (2) -> EXACT clk 76! */
+    rjmp .Lsd_last_\pfx\()_\suffix    /* clk 74..75 (2) -> EXACT clk 76! */
 
 /* Final byte of solid SD run: entered at EXACT clk 36 (+40*k), exits at EXACT clk 80 (+40*k) */
-.Lsd_last_\suffix:
+.Lsd_last_\pfx\()_\suffix:
     in   r22,_SFR_IO_ADDR(SPSR)       /* clk 36 (1) */
     in   r22,_SFR_IO_ADDR(SPDR)       /* clk 37 (1) */
     BA5H_SD_STORE13                   /* clk 38..50 (13) */
-    ldi  r22,17                       /* clk 51 (1) restore linebuf stride */
+    ldi  r22,\stride                  /* clk 51 (1) restore linebuf stride */
     tst  r16                          /* clk 52 (1) */
-    breq .Llast_eol_\suffix           /* clk 53 (2->55; 1->54) */
+    breq .Llast_eol_\pfx\()_\suffix   /* clk 53 (2->55; 1->54) */
     mul  r18,r22                      /* clk 54..55 (2) */
     movw ZL,r0                        /* clk 56 (1) */
     add  ZH,r7                        /* clk 57 (1) */
@@ -2019,7 +2068,7 @@ ba5h_solid_sd_\suffix:
     .endr
     nop                               /* clk 77 (1) */
     ijmp                              /* clk 78..79 (2) -> EXACT clk 80! */
-.Llast_eol_\suffix:
+.Llast_eol_\pfx\()_\suffix:
     movw ZL,r20                       /* clk 55 (1) */
     .rept 7
         lpm  r19,Z                    /* clk 56..76 (21; preserves r0!) */
@@ -2029,7 +2078,14 @@ ba5h_solid_sd_\suffix:
 .endm
 
 .section .text.ba5h_tables,"ax",@progbits
-BA5H_SOLID_HANDLER 00, 0x00
+BA5H_SOLID_HANDLER ba5h_solid_sd, 00, 0x00, 17
 #include "videoModeBa5h/ba5h_linebuf_table.inc"
-BA5H_SOLID_HANDLER ff, 0xFF
+BA5H_SOLID_HANDLER ba5h_solid_sd, ff, 0xFF, 17
 #include "videoModeBa5h/ba5h_raw_table.inc"
+
+BA5H_SOLID_HANDLER ba5h_solid2_sd, 00, 0x00, 15
+BA5H_SOLID_HANDLER ba5h_solid2_sd, 55, 0x55, 15
+#include "videoModeBa5h/ba5h_linebuf_2bpp_table.inc"
+BA5H_SOLID_HANDLER ba5h_solid2_sd, aa, 0xAA, 15
+BA5H_SOLID_HANDLER ba5h_solid2_sd, ff, 0xFF, 15
+#include "videoModeBa5h/ba5h_raw_2bpp_table.inc"

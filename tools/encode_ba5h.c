@@ -14,7 +14,8 @@
 #include <limits.h>
 #include <time.h>
 
-#define W                 576
+#define W_1BPP            576
+#define W_2BPP            288
 #define ROW_B             72
 #define H                 224
 #define FULL_H            448
@@ -81,19 +82,29 @@ static unsigned parse_uint(const char *arg, unsigned maxv) {
     return (unsigned)n;
 }
 
-static int solid_shade_of_byte(uint8_t b) {
+static const uint8_t SOLID_BYTE[4] = {0x00, 0x55, 0xAA, 0xFF};
+
+static int solid_shade_of_byte(uint8_t b, int bpp) {
     if (b == 0x00) return 0;
-    if (b == 0xFF) return 1;
+    if (b == 0xFF) return 3;
+    if (bpp == 2) {
+        if (b == 0x55) return 1;
+        if (b == 0xAA) return 2;
+    }
     return -1;
 }
 
-/* Exact active-video automatic solid-span SD slots from ba5h_linebuf_table:
- * A run of k >= 4 identical solid bytes {0x00, 0xFF} yields
- * 1 + (k - 4) / 2 guaranteed SD slots (40 clocks per +2 bytes)! */
-static int count_active_sd_slots(const uint8_t linebuf[ROW_B]) {
+static int is_solid_byte(uint8_t b, int bpp) {
+    return solid_shade_of_byte(b, bpp) >= 0;
+}
+
+/* Exact active-video automatic solid-span SD slots from linebuf code-tile table:
+ * A run of k >= 4 identical solid bytes ({0x00, 0xFF} in 1bpp; {0x00, 0x55, 0xAA, 0xFF}
+ * in 2bpp) yields 1 + (k - 4) / 2 guaranteed SD slots (40 clocks per +2 bytes)! */
+static int count_active_sd_slots(const uint8_t linebuf[ROW_B], int bpp) {
     int slots = 0, i = 0;
     while (i < ROW_B) {
-        if (linebuf[i] != 0x00 && linebuf[i] != 0xFF) { i++; continue; }
+        if (!is_solid_byte(linebuf[i], bpp)) { i++; continue; }
         int j = i + 1;
         while (j < ROW_B && linebuf[j] == linebuf[i]) j++;
         int k = j - i;
@@ -107,6 +118,103 @@ static int popcount8(uint8_t x) {
     int c = 0;
     while (x) { c += (x & 1); x >>= 1; }
     return c;
+}
+
+static int byte_pixel_err(uint8_t a, uint8_t b, int bpp) {
+    if (bpp == 1) return popcount8((uint8_t)(a ^ b));
+    int e = 0;
+    for (int sh = 0; sh < 8; sh += 2) {
+        int d = ((a >> sh) & 3) - ((b >> sh) & 3);
+        e += d < 0 ? -d : d;
+    }
+    return e;
+}
+
+static int uzebox_luma(uint8_t c) {
+    int r = (c & 7) * 255 / 7;
+    int g = ((c >> 3) & 7) * 255 / 7;
+    int b = ((c >> 6) & 3) * 255 / 3;
+    return (77 * r + 150 * g + 29 * b + 128) >> 8;
+}
+
+static void parse_palette4(const char *s, uint8_t pal[4]) {
+    unsigned v[4];
+    if (sscanf(s, "%x,%x,%x,%x", &v[0], &v[1], &v[2], &v[3]) != 4 ||
+        v[0] > 255 || v[1] > 255 || v[2] > 255 || v[3] > 255) {
+        fail("palette must be 4 comma-separated hex bytes (e.g. 00,52,AD,FF)");
+    }
+    for (int i = 0; i < 4; i++) pal[i] = (uint8_t)v[i];
+}
+
+static const int BAYER4[4][4] = {
+    { 0,  8,  2, 10},
+    {12,  4, 14,  6},
+    { 3, 11,  1,  9},
+    {15,  7, 13,  5}
+};
+static const int H4_DITHER[4] = {0, 2, 1, 3};
+
+static int quantize_2bpp_px(int v, int prev_px, const int thr[3], int deadband,
+                            int full_y, int x, int dither_mode, int dither_str) {
+    if (v <= 0) return 0;
+    if (v >= 255) return 3;
+    int qv = v;
+    if (dither_mode == 1 && dither_str > 0) {
+        int b = BAYER4[full_y & 3][x & 3];
+        qv += ((b * 2 - 15) * dither_str) / 15;
+    } else if (dither_mode == 2 && dither_str > 0) {
+        int h = H4_DITHER[x & 3];
+        qv += ((h * 2 - 3) * dither_str) / 3;
+    }
+    if (deadband > 0) {
+        for (int k = 0; k < 3; k++) {
+            if (qv >= thr[k] - deadband && qv < thr[k] + deadband &&
+                (prev_px == k || prev_px == k + 1)) {
+                return prev_px;
+            }
+        }
+    }
+    if (qv < thr[0]) return 0;
+    if (qv < thr[1]) return 1;
+    if (qv < thr[2]) return 2;
+    return 3;
+}
+
+static void quantize_row_2bpp_1440(const uint8_t gray[CLK_W], const uint8_t prev_b[ROW_B],
+                                   uint8_t out_b[ROW_B], const int thr[3], int deadband,
+                                   int full_y, int dither_mode, int dither_str) {
+    for (int i = 0; i < ROW_B; i++) {
+        int base = i * 20;
+        uint8_t prev = prev_b[i];
+        uint8_t acc = 0;
+        for (int p = 0; p < 4; p++) {
+            int off = base + p * 5;
+            int sum = (int)gray[off] + (int)gray[off + 1] + (int)gray[off + 2] +
+                      (int)gray[off + 3] + (int)gray[off + 4];
+            int avg = (sum + 2) / 5;
+            int prev_px = (prev >> (6 - 2 * p)) & 3;
+            int q = quantize_2bpp_px(avg, prev_px, thr, deadband, full_y, i * 4 + p, dither_mode, dither_str);
+            acc = (uint8_t)((acc << 2) | q);
+        }
+        out_b[i] = acc;
+    }
+}
+
+static void quantize_row_2bpp_288(const uint8_t gray[W_2BPP], const uint8_t prev_b[ROW_B],
+                                  uint8_t out_b[ROW_B], const int thr[3], int deadband,
+                                  int full_y, int dither_mode, int dither_str) {
+    for (int i = 0; i < ROW_B; i++) {
+        int base = i * 4;
+        uint8_t prev = prev_b[i];
+        uint8_t acc = 0;
+        for (int p = 0; p < 4; p++) {
+            int prev_px = (prev >> (6 - 2 * p)) & 3;
+            int q = quantize_2bpp_px((int)gray[base + p], prev_px, thr, deadband,
+                                     full_y, base + p, dither_mode, dither_str);
+            acc = (uint8_t)((acc << 2) | q);
+        }
+        out_b[i] = acc;
+    }
 }
 
 /* Clock-exact 2,3,2,3 sampling from 1440-wide gray row into 72 packed 1bpp bytes.
@@ -148,7 +256,7 @@ static void quantize_row_1440(const uint8_t gray[CLK_W], const uint8_t prev_b[RO
     }
 }
 
-static void quantize_row_576(const uint8_t gray[W], const uint8_t prev_b[ROW_B],
+static void quantize_row_576(const uint8_t gray[W_1BPP], const uint8_t prev_b[ROW_B],
                              uint8_t out_b[ROW_B], int deadband) {
     int lo = 128 - deadband;
     int hi = 128 + deadband;
@@ -537,16 +645,16 @@ static int serialize_ops(const Op ops[32], int nops, const uint8_t target[ROW_B]
  * while also using SPARSE_BATCH (up to 14 disjoint bytes) and FAST_SPAN_COPY (up to 19
  * contiguous bytes) so no column can ever hang downward as a multi-line vertical streak! */
 static int encode_budgeted(uint8_t linebuf[ROW_B], const uint8_t target[ROW_B],
-                           const int stale_age[ROW_B],
+                           const int stale_age[ROW_B], int bpp,
                            int max_bytes, int max_cyc, uint8_t out[128], int *out_cyc) {
     if (max_bytes < 2 || max_cyc < CYC_SPARSE_SET) { *out_cyc = 0; return 0; }
     int64_t w_err[ROW_B];
     for (int i = 0; i < ROW_B; i++) {
-        int bits = popcount8((uint8_t)(linebuf[i] ^ target[i]));
+        int bits = byte_pixel_err(linebuf[i], target[i], bpp);
         if (!bits) { w_err[i] = 0; continue; }
         int age = stale_age[i];
         int64_t w = (int64_t)bits * (1 + 16LL * age * age);
-        if (target[i] == 0x00 || target[i] == 0xFF) {
+        if (is_solid_byte(target[i], bpp)) {
             w *= (age > 0) ? 16 : 4; /* clear stale background drips first + unlock SD slots! */
         }
         w_err[i] = w;
@@ -764,7 +872,7 @@ typedef struct {
 } FieldPassRes;
 
 static void encode_field_pass(uint8_t (*q_rows)[ROW_B], const int line_cap[H],
-                              const Fifo *fifo_in, int safe, int floor_val,
+                              const Fifo *fifo_in, int safe, int floor_val, int bpp,
                               uint8_t fbuf[H * 80], FieldPassRes *res) {
     Fifo fifo = *fifo_in;
     uint8_t linebuf[ROW_B];
@@ -784,15 +892,21 @@ static void encode_field_pass(uint8_t (*q_rows)[ROW_B], const int line_cap[H],
             rep_run = 0; \
         } \
         if (sol_run > 0) { \
-            fbuf[fp_len++] = (uint8_t)((sol_shade ? 0x60 : 0x40) | (sol_run - 1)); \
-            fifo_consume(&fifo, 1); \
+            if (sol_shade == 0 || sol_shade == 3) { \
+                fbuf[fp_len++] = (uint8_t)((sol_shade == 3 ? 0x60 : 0x40) | (sol_run - 1)); \
+                fifo_consume(&fifo, 1); \
+            } else { \
+                fbuf[fp_len++] = (uint8_t)(sol_shade == 1 ? 0xF9 : 0xFA); \
+                fbuf[fp_len++] = (uint8_t)(sol_run - 1); \
+                fifo_consume(&fifo, 2); \
+            } \
             sol_run = 0; \
         } \
     } while (0)
 
     for (int y = 0; y < H; y++) {
         const uint8_t *target = q_rows[y];
-        int shade0 = solid_shade_of_byte(target[0]);
+        int shade0 = solid_shade_of_byte(target[0], bpp);
         int is_solid = (shade0 >= 0);
         if (is_solid) {
             for (int i = 1; i < ROW_B; i++) {
@@ -808,15 +922,19 @@ static void encode_field_pass(uint8_t (*q_rows)[ROW_B], const int line_cap[H],
             rep_run++;
             if (rep_run == 64) { FLUSH_RUNS(); line_emitted_b = 1; }
             hb_sd = 2;
-            act_sd = count_active_sd_slots(linebuf);
+            act_sd = count_active_sd_slots(linebuf, bpp);
             prev_was_raw = 0;
         } else if (is_solid) {
+            int max_sol = (shade0 == 0 || shade0 == 3) ? 32 : 64;
             if (rep_run > 0 || (sol_run > 0 && sol_shade != shade0)) FLUSH_RUNS();
             sol_shade = shade0;
             sol_run++;
             res->solid_cnt++;
-            memset(linebuf, shade0 ? 0xFF : 0x00, ROW_B);
-            if (sol_run == 32) { FLUSH_RUNS(); line_emitted_b = 1; }
+            memset(linebuf, SOLID_BYTE[shade0], ROW_B);
+            if (sol_run == max_sol) {
+                FLUSH_RUNS();
+                line_emitted_b = (shade0 == 0 || shade0 == 3) ? 1 : 2;
+            }
             hb_sd = 2;
             act_sd = 36;
             prev_was_raw = 0;
@@ -840,7 +958,7 @@ static void encode_field_pass(uint8_t (*q_rows)[ROW_B], const int line_cap[H],
                 if (safe && lim > avail) lim = avail;
                 if (lim < 0) lim = 0;
                 int rc_cyc = 0;
-                int nb = encode_budgeted(linebuf, target, stale_age, lim, max_ops, tmp, &rc_cyc);
+                int nb = encode_budgeted(linebuf, target, stale_age, bpp, lim, max_ops, tmp, &rc_cyc);
                 res->rc_cnt++;
                 if (hard_rc) res->hard_rc_cnt++;
                 if (nb == 0) {
@@ -854,7 +972,7 @@ static void encode_field_pass(uint8_t (*q_rows)[ROW_B], const int line_cap[H],
                     line_emitted_b = nb;
                     hb_sd = (rc_cyc <= 40 && !prev_was_raw) ? 1 : 0;
                 }
-                act_sd = count_active_sd_slots(linebuf);
+                act_sd = count_active_sd_slots(linebuf, bpp);
                 prev_was_raw = 0;
             } else if (use_raw) {
                 res->raw72_cnt++;
@@ -875,7 +993,7 @@ static void encode_field_pass(uint8_t (*q_rows)[ROW_B], const int line_cap[H],
                 fifo_consume(&fifo, bytes);
                 line_emitted_b = bytes;
                 hb_sd = cand_hb;
-                act_sd = count_active_sd_slots(linebuf);
+                act_sd = count_active_sd_slots(linebuf, bpp);
                 prev_was_raw = 0;
             }
         }
@@ -905,17 +1023,21 @@ static void read_audio(uint8_t block[AUDIO_SAMPLES]) {
 
 static void usage(void) {
     puts("Usage: encode_ba5h FRAMES.gray OUTPUT.BA5 [--audio-u8 PCM.u8]\n"
-         "  [--input-width 1440|576] [--pcm-raw] [--deadband N]\n"
+         "  [--bpp 1|2] [--palette 00,52,AD,FF] [--dither none|h4|bayer] [--dither-strength N]\n"
+         "  [--input-width 1440|576|288] [--pcm-raw] [--deadband N]\n"
          "  [--transport-safe] [--transport-floor 512] [--sd-token-wait 64]\n"
-         "  [--fifo-bytes 2048] [--fifo-target 1792] [--vblank-slots 1800]\n"
+         "  [--fifo-bytes 2048] [--fifo-target 1792] [--vblank-slots 1250]\n"
          "  [--temporal-interlace] [--limit-fields N]\n"
-         "Input is 1440x448 (default, clock-exact 2/3 area sampled) or 576x448 8-bit gray.\n"
+         "Mode 1bpp: 576x448i (2.5 c/px, 2,3,2,3 cadence). Mode 2bpp: 288x448i 4-color (5.0 c/px).\n"
          "Audio is mono unsigned-8 PCM at 15720 Hz (encoded to SNES BRR4 unless --pcm-raw).");
 }
 
 int main(int argc, char **argv) {
     const char *audio_path = NULL;
     int in_w = CLK_W;
+    int bpp = 1;
+    uint8_t pal[4] = {0x00, 0x52, 0xAD, 0xFF};
+    int dither_set = 0, dither_mode = 0, dither_str = 18;
     int pcm_raw = 0, deadband = 0, safe = 0, temporal = 0;
     int floor_val = 512, wait = 0;
     int fifo_cap = DEFAULT_FIFO_CAP, fifo_target = DEFAULT_FIFO_TARGET;
@@ -928,6 +1050,17 @@ int main(int argc, char **argv) {
         if (!strcmp(argv[i], "--pcm-raw")) pcm_raw = 1;
         else if (!strcmp(argv[i], "--transport-safe")) safe = 1;
         else if (!strcmp(argv[i], "--temporal-interlace")) temporal = 1;
+        else if (!strcmp(argv[i], "--bpp") && i + 1 < argc) bpp = (int)parse_uint(argv[++i], 2);
+        else if (!strcmp(argv[i], "--palette") && i + 1 < argc) parse_palette4(argv[++i], pal);
+        else if (!strcmp(argv[i], "--dither") && i + 1 < argc) {
+            const char *m = argv[++i];
+            dither_set = 1;
+            if (!strcmp(m, "bayer")) dither_mode = 1;
+            else if (!strcmp(m, "h4")) dither_mode = 2;
+            else if (!strcmp(m, "none")) dither_mode = 0;
+            else fail("dither must be none, h4, or bayer");
+        }
+        else if (!strcmp(argv[i], "--dither-strength") && i + 1 < argc) dither_str = (int)parse_uint(argv[++i], 64);
         else if (!strcmp(argv[i], "--input-width") && i + 1 < argc) in_w = (int)parse_uint(argv[++i], 2048);
         else if (!strcmp(argv[i], "--audio-u8") && i + 1 < argc) audio_path = argv[++i];
         else if (!strcmp(argv[i], "--deadband") && i + 1 < argc) deadband = (int)parse_uint(argv[++i], 100);
@@ -939,8 +1072,21 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--limit-fields") && i + 1 < argc) limit = parse_uint(argv[++i], 65535);
         else fail("unknown option or missing argument");
     }
-    if (in_w != CLK_W && in_w != W) fail("input-width must be 1440 or 576");
+    if (bpp != 1 && bpp != 2) fail("bpp must be 1 or 2");
+    if (bpp == 1 && in_w != CLK_W && in_w != W_1BPP) fail("1bpp input-width must be 1440 or 576");
+    if (bpp == 2 && in_w != CLK_W && in_w != W_2BPP) fail("2bpp input-width must be 1440 or 288");
     if (safe && floor_val < 256) fail("transport floor must be >= 256");
+    if (!dither_set) dither_mode = 0; /* default none: cleanest solid spans & zero jailbars */
+    int eff_dither = dither_mode ? dither_str : 0;
+
+    int thr[3] = {37, 127, 218};
+    if (bpp == 2) {
+        int lum[4];
+        for (int i = 0; i < 4; i++) lum[i] = uzebox_luma(pal[i]);
+        thr[0] = (lum[0] + lum[1]) / 2;
+        thr[1] = (lum[1] + lum[2]) / 2;
+        thr[2] = (lum[2] + lum[3]) / 2;
+    }
 
     input_file = fopen(argv[1], "rb");
     if (!input_file) fail("cannot open grayscale video");
@@ -955,10 +1101,10 @@ int main(int argc, char **argv) {
     memcpy(header, "BA5H", 4);
     put16(header + 0x04, 1);
     put16(header + 0x06, HEADER_BYTES);
-    put16(header + 0x08, W);
+    put16(header + 0x08, bpp == 2 ? W_2BPP : W_1BPP);
     put16(header + 0x0a, H);
-    header[0x0c] = 20;              /* clocks per 8-pixel byte (2.500 clocks/px) */
-    header[0x0d] = 1;               /* 1 bpp */
+    header[0x0c] = 20;              /* clocks per byte (1bpp: 2.5 c/px; 2bpp: 5.0 c/px) */
+    header[0x0d] = (uint8_t)bpp;    /* 1=1bpp (576x448i) or 2=2bpp (288x448i) */
     header[0x0e] = ROW_B;           /* 72 bytes/row */
     header[0x0f] = pcm_raw ? 0 : 2; /* 2=SNES BRR4 (152 B/field), 0=raw 8-bit PCM */
     put16(header + 0x18, AUDIO_SAMPLES);
@@ -969,8 +1115,15 @@ int main(int argc, char **argv) {
     put16(header + 0x38, FULL_H);
     header[0x3a] = 1;
     header[0x3b] = 0;
-    header[0x3c] = 0x00;
-    header[0x3d] = 0xFF;
+    if (bpp == 2) {
+        header[0x3c] = pal[0];
+        header[0x3d] = pal[1];
+        header[0x3e] = pal[2];
+        header[0x3f] = pal[3];
+    } else {
+        header[0x3c] = 0x00;
+        header[0x3d] = 0xFF;
+    }
     memcpy(header + 0x70, "SEEK", 4);
     put16(header + 0x7c, 2);
     header[0x7e] = 4;
@@ -1026,15 +1179,21 @@ int main(int argc, char **argv) {
             uint8_t prev_b[ROW_B];
             memset(prev_b, 0, sizeof(prev_b));
             for (int y = 0; y < H; y++) {
-                const uint8_t *gray = frame + (size_t)(2 * y + parity) * (size_t)in_w;
-                if (in_w == CLK_W) quantize_row_1440(gray, prev_b, q_rows[y], deadband);
-                else               quantize_row_576(gray, prev_b, q_rows[y], deadband);
+                int full_y = 2 * y + parity;
+                const uint8_t *gray = frame + (size_t)full_y * (size_t)in_w;
+                if (bpp == 2) {
+                    if (in_w == CLK_W) quantize_row_2bpp_1440(gray, prev_b, q_rows[y], thr, deadband, full_y, dither_mode, eff_dither);
+                    else               quantize_row_2bpp_288(gray, prev_b, q_rows[y], thr, deadband, full_y, dither_mode, eff_dither);
+                } else {
+                    if (in_w == CLK_W) quantize_row_1440(gray, prev_b, q_rows[y], deadband);
+                    else               quantize_row_576(gray, prev_b, q_rows[y], deadband);
+                }
                 memcpy(prev_b, q_rows[y], ROW_B);
             }
 
             static uint8_t fbuf_best[H * 80], fbuf_try[H * 80];
             FieldPassRes best_res;
-            encode_field_pass(q_rows, NULL, &fifo, safe, floor_val, fbuf_best, &best_res);
+            encode_field_pass(q_rows, NULL, &fifo, safe, floor_val, bpp, fbuf_best, &best_res);
 
             if (safe && best_res.hard_rc_cnt > 0) {
                 /* Selective pacing: keep RAW_72 on the hardest lines (most changed
@@ -1067,7 +1226,7 @@ int main(int argc, char **argv) {
                     for (int y = 0; y < H; y++) caps[y] = 31;
                     for (int k = 0; k < keep_n && k < H; k++) caps[order[k]] = 74;
                     FieldPassRes try_res;
-                    encode_field_pass(q_rows, caps, &fifo, safe, floor_val, fbuf_try, &try_res);
+                    encode_field_pass(q_rows, caps, &fifo, safe, floor_val, bpp, fbuf_try, &try_res);
                     if (try_res.hard_rc_cnt < best_res.hard_rc_cnt ||
                         (try_res.hard_rc_cnt == best_res.hard_rc_cnt && try_res.rc_cnt < best_res.rc_cnt)) {
                         memcpy(fbuf_best, fbuf_try, try_res.fp_len);
@@ -1081,7 +1240,7 @@ int main(int argc, char **argv) {
                         int caps[H];
                         for (int y = 0; y < H; y++) caps[y] = caps_ladder[ci];
                         FieldPassRes try_res;
-                        encode_field_pass(q_rows, caps, &fifo, safe, floor_val, fbuf_try, &try_res);
+                        encode_field_pass(q_rows, caps, &fifo, safe, floor_val, bpp, fbuf_try, &try_res);
                         if (try_res.hard_rc_cnt < best_res.hard_rc_cnt) {
                             memcpy(fbuf_best, fbuf_try, try_res.fp_len);
                             best_res = try_res;
@@ -1140,7 +1299,8 @@ int main(int argc, char **argv) {
         double mse = brr_sq_err / ((double)fields * AUDIO_SAMPLES);
         rms_err = mse > 0.0 ? mse : 0.0;
     }
-    printf("BA5H: %u fields (%.2fs), %u payload bytes (%.2f MB), avg %.1f B/f, max field %u, max line %u\n",
+    printf("BA5H (%dx448i %dbpp): %u fields (%.2fs), %u payload bytes (%.2f MB), avg %.1f B/f, max field %u, max line %u\n",
+           bpp == 2 ? W_2BPP : W_1BPP, bpp,
            fields, fields / 60.0, payload, (HEADER_BYTES + payload + frames30 * 4.0) / 1e6,
            (double)payload / fields, max_field, max_line);
     printf("rows: raw72 %u, solid %.0f, repeat %.0f, transport-rc %.0f; FIFO min %d/%d (wait=%d); BRR4 MSE %.4f (8-bit); CPU %.3fs\n",
